@@ -1,0 +1,97 @@
+import Link from "next/link";
+import { TrendingUp, X } from "lucide-react";
+import { requireActiveWorkspace } from "@/lib/workspace/session";
+import {
+  getProfiles,
+  getCurrentProfileId,
+  getProspects,
+  getTasksByDealIds,
+} from "@/lib/crm/queries";
+import { getNextTaskForDeal, groupTasksByDeal } from "@/lib/crm/deal-attention";
+import { getSalesPipeline, getSalesDealsByStageIds } from "@/lib/sales/queries";
+import { EmptyState } from "@/components/crm/empty-state";
+import { SalesKanbanBoard } from "./_components/sales-kanban-board";
+
+export default async function VentesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ stage?: string }>;
+}) {
+  const { stage: stageFilter } = await searchParams;
+  const { supabase, workspace } = await requireActiveWorkspace();
+  const pipeline = await getSalesPipeline(supabase, workspace.id);
+
+  if (!pipeline) {
+    return (
+      <div className="p-8">
+        <EmptyState
+          icon={TrendingUp}
+          title="Le Pipeline Vente n'est pas encore configuré"
+          description="La migration de base de données correspondante doit d'abord être appliquée."
+        />
+      </div>
+    );
+  }
+
+  const [deals, profiles, currentProfileId, prospects] = await Promise.all([
+    getSalesDealsByStageIds(supabase, pipeline.stages.map((s) => s.id)),
+    getProfiles(supabase, workspace.id),
+    getCurrentProfileId(supabase),
+    getProspects(supabase, workspace.id),
+  ]);
+
+  const prospectOptions = prospects.map((p) => ({
+    id: p.id,
+    first_name: p.first_name,
+    last_name: p.last_name,
+    company: p.company,
+  }));
+
+  const tasks = await getTasksByDealIds(supabase, deals.map((d) => d.id));
+  const tasksByDeal = groupTasksByDeal(tasks);
+  const nextTaskByDeal: Record<string, { title: string; due_date: string | null }> = {};
+  for (const deal of deals) {
+    const next = getNextTaskForDeal(tasksByDeal[deal.id] ?? []);
+    if (next) nextTaskByDeal[deal.id] = { title: next.title, due_date: next.due_date };
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between px-8 py-4">
+        <div>
+          <h1 className="font-heading text-lg font-semibold">Pipeline Vente</h1>
+          <p className="text-sm text-muted-foreground">
+            Étapes verrouillées : R1, R2, R3 (optionnel), en attente de réponse, gagné, perdu.
+          </p>
+        </div>
+      </div>
+
+      {stageFilter && (
+        <div className="mx-8 mb-3 flex items-center justify-between rounded-md bg-accent-purple/10 px-3 py-2 text-sm">
+          <span>
+            Filtré sur l&apos;étape <strong>{stageFilter}</strong>
+          </span>
+          <Link
+            href="/ventes"
+            className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+            Réinitialiser
+          </Link>
+        </div>
+      )}
+
+      <div className="flex-1 overflow-x-auto px-8 pb-8">
+        <SalesKanbanBoard
+          stages={pipeline.stages}
+          deals={deals}
+          profiles={profiles}
+          currentProfileId={currentProfileId}
+          highlightStageName={stageFilter}
+          prospects={prospectOptions}
+          nextTaskByDeal={nextTaskByDeal}
+        />
+      </div>
+    </div>
+  );
+}

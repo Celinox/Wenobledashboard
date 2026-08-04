@@ -1,0 +1,34 @@
+"use client";
+
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import type { DealWithRelations } from "@/lib/crm/queries";
+import { DealCard, type NextTaskInfo } from "./deal-card";
+
+export function SortableDealCard({
+  deal,
+  onClick,
+  nextTask,
+}: {
+  deal: DealWithRelations;
+  onClick: () => void;
+  nextTask?: NextTaskInfo | null;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+    useSortable({ id: deal.id });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.4 : 1,
+      }}
+      {...attributes}
+      {...listeners}
+    >
+      <DealCard deal={deal} onClick={onClick} nextTask={nextTask} />
+    </div>
+  );
+}

@@ -1,0 +1,233 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { logActivity } from "@/lib/crm/activity";
+
+const EXTENDED_PROSPECT_FIELDS = ["status", "source", "location"] as const;
+
+function stripExtendedProspectFields<T extends Record<string, unknown>>(fields: T) {
+  const copy = { ...fields };
+  for (const key of EXTENDED_PROSPECT_FIELDS) delete (copy as Record<string, unknown>)[key];
+  return copy;
+}
+
+function prospectFieldsFromForm(formData: FormData) {
+  return {
+    first_name: String(formData.get("firstName") ?? "").trim(),
+    last_name: String(formData.get("lastName") ?? "").trim(),
+    company: String(formData.get("company") ?? "").trim() || null,
+    email: String(formData.get("email") ?? "").trim() || null,
+    phone: String(formData.get("phone") ?? "").trim() || null,
+    job_title: String(formData.get("jobTitle") ?? "").trim() || null,
+    owner_id: String(formData.get("ownerId") ?? "") || null,
+    status: String(formData.get("status") ?? "active"),
+    source: String(formData.get("source") ?? "").trim() || null,
+    location: String(formData.get("location") ?? "").trim() || null,
+    note: String(formData.get("note") ?? "").trim() || null,
+  };
+}
+
+export async function createProspect(formData: FormData) {
+  const fields = prospectFieldsFromForm(formData);
+  if (!fields.first_name || !fields.last_name || !fields.owner_id) {
+    return { error: "Prénom, nom et responsable sont requis." };
+  }
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  let { data, error } = await supabase
+    .from("prospects")
+    .insert({ ...fields, workspace_id: workspace.id })
+    .select("id")
+    .single();
+
+  if (error?.code === "42703") {
+    ({ data, error } = await supabase
+      .from("prospects")
+      .insert({ ...stripExtendedProspectFields(fields), workspace_id: workspace.id })
+      .select("id")
+      .single());
+  }
+  if (error || !data) return { error: error?.message ?? "Erreur inconnue." };
+
+  await logActivity(supabase, {
+    entityType: "prospect",
+    entityId: data.id,
+    actorId: user.id,
+    type: "prospect_created",
+    payload: { name: `${fields.first_name} ${fields.last_name}` },
+  });
+
+  revalidatePath("/crm/prospects");
+  revalidatePath("/crm/affaires");
+  return { success: true, prospectId: data.id as string };
+}
+
+export async function updateProspect(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  const fields = prospectFieldsFromForm(formData);
+  if (!id || !fields.first_name || !fields.last_name || !fields.owner_id) {
+    return { error: "Prénom, nom et responsable sont requis." };
+  }
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  const { data: before } = await supabase
+    .from("prospects")
+    .select("owner_id")
+    .eq("id", id)
+    .eq("workspace_id", workspace.id)
+    .single();
+
+  let { error } = await supabase
+    .from("prospects")
+    .update(fields)
+    .eq("id", id)
+    .eq("workspace_id", workspace.id);
+  if (error?.code === "42703") {
+    ({ error } = await supabase
+      .from("prospects")
+      .update(stripExtendedProspectFields(fields))
+      .eq("id", id)
+      .eq("workspace_id", workspace.id));
+  }
+  if (error) return { error: error.message };
+
+  if (before && before.owner_id !== fields.owner_id) {
+    await logActivity(supabase, {
+      entityType: "prospect",
+      entityId: id,
+      actorId: user.id,
+      type: "owner_changed",
+      payload: {},
+    });
+  }
+
+  revalidatePath("/crm/prospects");
+  revalidatePath("/crm/affaires");
+  return { success: true };
+}
+
+export type ImportProspectRow = {
+  firstName: string;
+  lastName: string;
+  company?: string;
+  email?: string;
+  phone?: string;
+  jobTitle?: string;
+  status?: string;
+  source?: string;
+  location?: string;
+  note?: string;
+};
+
+export async function importProspects(rows: ImportProspectRow[]) {
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  const validRows = rows.filter((r) => r.firstName?.trim() && r.lastName?.trim());
+  if (validRows.length === 0) {
+    return { error: "Aucune ligne valide (prénom et nom requis)." };
+  }
+
+  const payload = validRows.map((r) => ({
+    first_name: r.firstName.trim(),
+    last_name: r.lastName.trim(),
+    company: r.company?.trim() || null,
+    email: r.email?.trim() || null,
+    phone: r.phone?.trim() || null,
+    job_title: r.jobTitle?.trim() || null,
+    owner_id: user.id,
+    status: r.status?.trim() || "active",
+    source: r.source?.trim() || null,
+    location: r.location?.trim() || null,
+    note: r.note?.trim() || null,
+    workspace_id: workspace.id,
+  }));
+
+  let { data, error } = await supabase.from("prospects").insert(payload).select("id");
+
+  if (error?.code === "42703") {
+    ({ data, error } = await supabase
+      .from("prospects")
+      .insert(payload.map(stripExtendedProspectFields))
+      .select("id"));
+  }
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/crm/prospects");
+  revalidatePath("/crm/affaires");
+  return {
+    success: true,
+    imported: data?.length ?? 0,
+    skipped: rows.length - validRows.length,
+  };
+}
+
+export async function updateLastContacted(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  if (!id) return { error: "Prospect invalide." };
+
+  const { supabase, workspace } = await requireActiveWorkspace();
+  const { error } = await supabase
+    .from("prospects")
+    .update({ last_contacted_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("workspace_id", workspace.id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/crm/prospects");
+  return { success: true };
+}
+
+export async function archiveProspect(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  const archived = formData.get("archived") !== "false";
+  if (!id) return { error: "Prospect invalide." };
+
+  const { supabase, workspace } = await requireActiveWorkspace();
+  const { error } = await supabase
+    .from("prospects")
+    .update({ is_archived: archived })
+    .eq("id", id)
+    .eq("workspace_id", workspace.id);
+
+  if (error) {
+    if (error.code === "42703") {
+      return {
+        error:
+          "L'archivage nécessite la migration de base de données 0006, pas encore appliquée.",
+      };
+    }
+    return { error: error.message };
+  }
+
+  revalidatePath("/crm/prospects");
+  return { success: true };
+}
+
+export async function deleteProspect(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  if (!id) return { error: "Prospect invalide." };
+
+  const { supabase, workspace } = await requireActiveWorkspace();
+  const { error } = await supabase
+    .from("prospects")
+    .delete()
+    .eq("id", id)
+    .eq("workspace_id", workspace.id);
+
+  if (error) {
+    if (error.code === "23503") {
+      return {
+        error:
+          "Impossible de supprimer ce prospect : des affaires y sont encore associées.",
+      };
+    }
+    return { error: error.message };
+  }
+
+  revalidatePath("/crm/prospects");
+  return { success: true };
+}
