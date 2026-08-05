@@ -4,7 +4,7 @@ import Link, { useLinkStatus } from "next/link";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { isHrefActive, type NavModule } from "./nav-config";
+import { isLeafActive, type NavModule } from "./nav-config";
 
 function PendingIndicator() {
   const { pending } = useLinkStatus();
@@ -24,11 +24,13 @@ export function SecondaryNavBar({
   pathname,
   closed,
   onToggleClosed,
+  badges,
 }: {
   activeModule: NavModule | undefined;
   pathname: string;
   closed: boolean;
   onToggleClosed: () => void;
+  badges?: Record<string, number>;
 }) {
   if (!activeModule?.children?.length) return null;
 
@@ -81,7 +83,8 @@ export function SecondaryNavBar({
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
         {activeModule.children.map((item) => {
           const Icon = item.icon;
-          const active = isHrefActive(pathname, item.href);
+          const active = isLeafActive(pathname, item);
+          const badgeCount = item.badgeKey ? badges?.[item.badgeKey] : undefined;
           return (
             <Link
               key={item.href}
@@ -94,6 +97,16 @@ export function SecondaryNavBar({
             >
               <Icon className="size-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              {!!badgeCount && (
+                <span
+                  className={cn(
+                    "flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold",
+                    active ? "bg-white/25 text-white" : "bg-accent-orange text-white"
+                  )}
+                >
+                  {badgeCount}
+                </span>
+              )}
               <PendingIndicator />
             </Link>
           );

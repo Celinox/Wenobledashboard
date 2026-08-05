@@ -241,6 +241,31 @@ export const SOURCE_OPTIONS = [
 
 export type SourceOptionValue = (typeof SOURCE_OPTIONS)[number]["value"];
 
+// ---------- Phase CRM/Vente (0036) ----------
+
+export type CurrentPhase = "crm" | "sales" | "closed";
+
+export type DealPhaseFields = {
+  current_phase: CurrentPhase;
+  crm_pipeline_id: string | null;
+  crm_stage_id: string | null;
+  crm_status: DealStatus;
+  crm_closed_at: string | null;
+  crm_closed_by_user_id: string | null;
+  crm_loss_reason: LossReason | null;
+  crm_loss_comment: string | null;
+  crm_competitor: string | null;
+  crm_reopen_at: string | null;
+  crm_last_stage_id: string | null;
+  sales_pipeline_id: string | null;
+  sales_stage_id: string | null;
+  sales_status: DealStatus;
+  sales_closed_at: string | null;
+  sales_closed_by_user_id: string | null;
+  sales_closure_comment: string | null;
+  sales_last_stage_id: string | null;
+};
+
 export type DealStageTransition = {
   id: string;
   deal_id: string;

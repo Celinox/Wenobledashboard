@@ -44,12 +44,16 @@ export default async function AffairesPage({
     (a, b) => a.position - b.position
   );
 
-  const [deals, profiles, prospects, currentProfileId] = await Promise.all([
+  const [dealsRaw, profiles, prospects, currentProfileId] = await Promise.all([
     getDealsByStageIds(supabase, stages.map((s) => s.id)),
     getProfiles(supabase, workspace.id),
     getProspects(supabase, workspace.id),
     getCurrentProfileId(supabase),
   ]);
+  // Les affaires perdues dans le CRM (crm_status="lost") ne restent jamais
+  // affichées dans le pipeline actif — elles vivent désormais uniquement
+  // dans l'onglet Historique (§1/§9 du parcours de clôture).
+  const deals = dealsRaw.filter((d) => d.crm_status !== "lost");
 
   const tasks = await getTasksByDealIds(supabase, deals.map((d) => d.id));
   const tasksByDeal = groupTasksByDeal(tasks);

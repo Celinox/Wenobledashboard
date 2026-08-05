@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { CheckCircle2, XCircle } from "lucide-react";
@@ -13,12 +13,23 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { createClient } from "@/lib/supabase/client";
 import type { DealWithRelations, ProfileRow } from "@/lib/crm/queries";
 import type { Activity, Note, Comment, Task, DealStageTransition } from "@/lib/crm/types";
 import { LOSS_REASON_LABELS } from "@/lib/crm/types";
 import { getTransitionsForDeal } from "@/lib/sales/queries";
-import { updateDeal, deleteDeal, setDealStatus, archiveDeal, duplicateDeal } from "../actions";
+import { updateDeal, deleteDeal, archiveDeal, duplicateDeal } from "../actions";
+import { transferDealToSales } from "@/lib/crm/deal-lifecycle";
 import { DealForm } from "./deal-form";
 import { NotesPanel } from "@/components/crm/notes-panel";
 import { CommentsPanel } from "@/components/crm/comments-panel";
@@ -27,6 +38,8 @@ import { QuickFollowUpButton } from "@/components/crm/quick-follow-up-button";
 import { PipelineTransferControl } from "@/components/crm/pipeline-transfer-control";
 import { EntityActionsMenu } from "@/components/crm/entity-actions-menu";
 import { HistorySection } from "@/components/crm/history/history-section";
+import { MarkCrmLostDialog } from "@/components/crm/mark-crm-lost-dialog";
+import { ReopenCrmDealDialog } from "@/components/crm/reopen-crm-deal-dialog";
 import { getDealsSummaryForProspect } from "@/lib/crm/queries";
 
 type ProspectOption = {
@@ -77,7 +90,6 @@ export function DealDetailSheet({
   currentProfileId: string | null;
   stages: StageOption[];
 }) {
-  const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
   const [activities, setActivities] = useState<Activity[]>([]);
@@ -87,6 +99,10 @@ export function DealDetailSheet({
   const [transitions, setTransitions] = useState<DealStageTransition[]>([]);
   const [prospectDeals, setProspectDeals] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
+  const [confirmWinOpen, setConfirmWinOpen] = useState(false);
+  const [lostDialogOpen, setLostDialogOpen] = useState(false);
+  const [reopenDialogOpen, setReopenDialogOpen] = useState(false);
+  const [transferring, setTransferring] = useState(false);
 
   const refetch = useCallback(
     (showLoading = false) => {
@@ -179,19 +195,29 @@ export function DealDetailSheet({
     router.refresh();
   }
 
-  function handleSetStatus(status: "won" | "lost") {
-    startTransition(async () => {
-      const fd = new FormData();
-      fd.set("id", deal!.id);
-      fd.set("status", status);
-      const result = await setDealStatus(fd);
-      if (result?.error) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success(status === "won" ? "Affaire marquée comme gagnée" : "Affaire marquée comme perdue");
+  // Passage CRM gagné (§3) : transfert atomique vers Vente R1. Le toast de
+  // succès propose "Ouvrir dans Vente" — jamais de succès partiel affiché,
+  // transferDealToSales() est une transaction serveur unique.
+  async function handleConfirmWin() {
+    setTransferring(true);
+    const result = await transferDealToSales(deal!.id);
+    setTransferring(false);
+    setConfirmWinOpen(false);
+    if ("error" in result) {
+      toast.error(result.error);
+      return;
+    }
+    if ("alreadyTransferred" in result) {
+      toast.info("Cette affaire est déjà présente dans Vente.", {
+        action: { label: "Ouvrir dans Vente", onClick: () => router.push("/ventes") },
+      });
       router.refresh();
+      return;
+    }
+    toast.success("Affaire gagnée dans le CRM. Elle a été transférée dans Vente, étape R1.", {
+      action: { label: "Ouvrir dans Vente", onClick: () => router.push("/ventes") },
     });
+    router.refresh();
   }
 
   const ownerName = deal.owner?.full_name || deal.owner?.email || "?";
@@ -221,23 +247,49 @@ export function DealDetailSheet({
                 <span>Responsable : {ownerName}</span>
                 {deal.source && <span>· Source : {deal.source}</span>}
               </div>
-              {deal.status === "lost" && deal.loss_reason && (
+              {/* Bandeau de clôture CRM (§18) : perdue (motif conservé) ou
+                  gagnée-transférée vers Vente — jamais confondu avec un gain
+                  Vente réel (§16). */}
+              {deal.crm_status === "lost" && deal.crm_loss_reason && (
                 <div className="mt-2 rounded-md bg-accent-orange/10 p-2 text-sm">
-                  <span className="font-medium">Motif de perte :</span>{" "}
-                  {LOSS_REASON_LABELS[deal.loss_reason]}
-                  {deal.loss_comment && (
-                    <p className="mt-1 text-muted-foreground">{deal.loss_comment}</p>
+                  <p className="font-medium">Affaire clôturée — Perdue</p>
+                  <p>
+                    <span className="font-medium">Motif :</span> {LOSS_REASON_LABELS[deal.crm_loss_reason]}
+                  </p>
+                  {deal.crm_loss_comment && (
+                    <p className="mt-1 text-muted-foreground">{deal.crm_loss_comment}</p>
                   )}
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto px-0 text-accent-orange"
+                    onClick={() => setReopenDialogOpen(true)}
+                  >
+                    Rouvrir dans le CRM
+                  </Button>
+                </div>
+              )}
+              {deal.current_phase === "sales" && (
+                <div className="mt-2 rounded-md bg-emerald-600/10 p-2 text-sm">
+                  <p className="font-medium">Affaire clôturée — Gagnée (transférée vers Vente)</p>
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto px-0 text-emerald-700"
+                    onClick={() => router.push("/ventes")}
+                  >
+                    Ouvrir dans Vente
+                  </Button>
                 </div>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {deal.status === "open" && !isInLockedStage && (
+              {deal.crm_status === "open" && deal.current_phase === "crm" && !isInLockedStage && (
                 <>
-                  <Button variant="ghost" size="icon" title="Marquer comme gagnée" onClick={() => handleSetStatus("won")} disabled={isPending}>
+                  <Button variant="ghost" size="icon" title="Marquer comme gagnée" onClick={() => setConfirmWinOpen(true)} disabled={transferring}>
                     <CheckCircle2 className="size-4 text-emerald-600" />
                   </Button>
-                  <Button variant="ghost" size="icon" title="Marquer comme perdue" onClick={() => handleSetStatus("lost")} disabled={isPending}>
+                  <Button variant="ghost" size="icon" title="Marquer comme perdue" onClick={() => setLostDialogOpen(true)}>
                     <XCircle className="size-4 text-muted-foreground" />
                   </Button>
                 </>
@@ -423,6 +475,38 @@ export function DealDetailSheet({
           />
         </div>
       </SheetContent>
+
+      <AlertDialog open={confirmWinOpen} onOpenChange={setConfirmWinOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Marquer « {deal.name} » comme gagnée ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Cette action transférera l&apos;affaire dans Vente en R1. Elle quittera le pipeline CRM
+              actif ; l&apos;historique, les tâches et les échanges restent liés à la même affaire.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={transferring}>Annuler</AlertDialogCancel>
+            <AlertDialogAction onClick={handleConfirmWin} disabled={transferring}>
+              Confirmer le transfert
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <MarkCrmLostDialog
+        dealId={deal.id}
+        open={lostDialogOpen}
+        onOpenChange={setLostDialogOpen}
+        onDone={() => router.refresh()}
+      />
+
+      <ReopenCrmDealDialog
+        dealId={deal.id}
+        open={reopenDialogOpen}
+        onOpenChange={setReopenDialogOpen}
+        onDone={() => router.refresh()}
+      />
     </Sheet>
   );
 }

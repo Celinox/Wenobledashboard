@@ -32,10 +32,21 @@ import {
   FileText,
   Timer,
   Settings,
+  History,
   type LucideIcon,
 } from "lucide-react";
 
-export type NavLeaf = { href: string; label: string; icon: LucideIcon; badgeKey?: string };
+// Un NavLeaf (barre 2) peut lui-même porter des `children` (barre 3) — c'est
+// le cas de "Vente" sous CRM : le clic navigue vers `href` (sa route par
+// défaut, ex. Pipeline Vente) ET ouvre la troisième barre listant ses
+// propres enfants, sans jamais dérouler ces enfants dans la barre 2.
+export type NavLeaf = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  badgeKey?: string;
+  children?: NavLeaf[];
+};
 
 // Un module principal (barre 1) ouvre une barre secondaire (barre 2) listant
 // `children` — sauf si `children` est vide/absent, auquel cas le module est
@@ -90,16 +101,18 @@ export const navModules: NavModule[] = [
     children: [
       { href: "/crm/affaires", label: "Affaires", icon: Briefcase },
       { href: "/crm/prospects", label: "Prospects", icon: Users },
-    ],
-  },
-  {
-    id: "ventes",
-    label: "Ventes",
-    icon: TrendingUp,
-    defaultHref: "/ventes",
-    children: [
-      { href: "/ventes", label: "Pipeline Vente", icon: TrendingUp },
-      { href: "/ventes/statistiques", label: "Statistiques", icon: BarChart3 },
+      {
+        href: "/ventes",
+        label: "Vente",
+        icon: TrendingUp,
+        badgeKey: "sales-overdue",
+        children: [
+          { href: "/ventes", label: "Pipeline Vente", icon: TrendingUp },
+          { href: "/ventes/statistiques", label: "Statistiques", icon: BarChart3 },
+          { href: "/ventes/historique", label: "Historique", icon: History },
+        ],
+      },
+      { href: "/crm/historique", label: "Historique CRM", icon: History },
     ],
   },
   {
@@ -174,11 +187,18 @@ export const navModules: NavModule[] = [
   },
 ];
 
+function collectLeafHrefs(leaves: NavLeaf[], into: Set<string>) {
+  for (const leaf of leaves) {
+    into.add(leaf.href);
+    if (leaf.children) collectLeafHrefs(leaf.children, into);
+  }
+}
+
 function allNavHrefs(): string[] {
   const hrefs = new Set<string>();
   for (const mod of navModules) {
     hrefs.add(mod.defaultHref);
-    for (const child of mod.children ?? []) hrefs.add(child.href);
+    collectLeafHrefs(mod.children ?? [], hrefs);
   }
   return Array.from(hrefs);
 }
@@ -202,11 +222,22 @@ export function isHrefActive(pathname: string, href: string): boolean {
   return !moreSpecificMatchExists;
 }
 
+export function isLeafActive(pathname: string, leaf: NavLeaf): boolean {
+  if (isHrefActive(pathname, leaf.href)) return true;
+  return (leaf.children ?? []).some((child) => isHrefActive(pathname, child.href));
+}
+
 export function isModuleActive(pathname: string, mod: NavModule): boolean {
   if (isHrefActive(pathname, mod.defaultHref)) return true;
-  return (mod.children ?? []).some((child) => isHrefActive(pathname, child.href));
+  return (mod.children ?? []).some((leaf) => isLeafActive(pathname, leaf));
 }
 
 export function getActiveModule(pathname: string): NavModule | undefined {
   return navModules.find((mod) => isModuleActive(pathname, mod));
+}
+
+// La barre 2 active dans le module courant (ex. "Vente" sous CRM) — si elle
+// a des `children`, la barre 3 doit s'afficher (§3/§6 du prompt).
+export function getActiveLeaf(pathname: string, mod: NavModule | undefined): NavLeaf | undefined {
+  return mod?.children?.find((leaf) => isLeafActive(pathname, leaf));
 }

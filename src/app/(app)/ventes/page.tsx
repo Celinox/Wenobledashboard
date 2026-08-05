@@ -11,13 +11,14 @@ import { getNextTaskForDeal, groupTasksByDeal } from "@/lib/crm/deal-attention";
 import { getSalesPipeline, getSalesDealsByStageIds } from "@/lib/sales/queries";
 import { EmptyState } from "@/components/crm/empty-state";
 import { SalesKanbanBoard } from "./_components/sales-kanban-board";
+import { SalesOwnerFilter } from "@/components/crm/sales-owner-filter";
 
 export default async function VentesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stage?: string }>;
+  searchParams: Promise<{ stage?: string; owner?: string }>;
 }) {
-  const { stage: stageFilter } = await searchParams;
+  const { stage: stageFilter, owner: ownerFilter } = await searchParams;
   const { supabase, workspace } = await requireActiveWorkspace();
   const pipeline = await getSalesPipeline(supabase, workspace.id);
 
@@ -47,10 +48,15 @@ export default async function VentesPage({
     company: p.company,
   }));
 
-  const tasks = await getTasksByDealIds(supabase, deals.map((d) => d.id));
+  // Filtre "Responsable" partagé avec Statistiques/Historique (§14) — filtré
+  // côté serveur, jamais mélangé avec les prospects encore en CRM (§13) :
+  // `deals` provient déjà exclusivement des étapes du Pipeline Vente verrouillé.
+  const filteredDeals = ownerFilter ? deals.filter((d) => d.owner?.id === ownerFilter) : deals;
+
+  const tasks = await getTasksByDealIds(supabase, filteredDeals.map((d) => d.id));
   const tasksByDeal = groupTasksByDeal(tasks);
   const nextTaskByDeal: Record<string, { title: string; due_date: string | null }> = {};
-  for (const deal of deals) {
+  for (const deal of filteredDeals) {
     const next = getNextTaskForDeal(tasksByDeal[deal.id] ?? []);
     if (next) nextTaskByDeal[deal.id] = { title: next.title, due_date: next.due_date };
   }
@@ -64,6 +70,7 @@ export default async function VentesPage({
             Étapes verrouillées : R1, R2, R3 (optionnel), en attente de réponse, gagné, perdu.
           </p>
         </div>
+        <SalesOwnerFilter profiles={profiles} />
       </div>
 
       {stageFilter && (
@@ -84,7 +91,7 @@ export default async function VentesPage({
       <div className="flex-1 overflow-x-auto px-8 pb-8">
         <SalesKanbanBoard
           stages={pipeline.stages}
-          deals={deals}
+          deals={filteredDeals}
           profiles={profiles}
           currentProfileId={currentProfileId}
           highlightStageName={stageFilter}

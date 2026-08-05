@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { LossReason } from "@/lib/crm/types";
+import type { LossReason, DealPhaseFields } from "@/lib/crm/types";
 
 export type PipelineWithStages = {
   id: string;
@@ -63,8 +63,10 @@ const CRM_DEAL_COLUMNS =
   "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const EXTENDED_DEAL_COLUMNS =
   "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+const PHASE_DEAL_COLUMNS =
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, current_phase, crm_pipeline_id, crm_stage_id, crm_status, crm_closed_at, crm_closed_by_user_id, crm_loss_reason, crm_loss_comment, crm_competitor, crm_reopen_at, crm_last_stage_id, sales_pipeline_id, sales_stage_id, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 
-export type DealWithRelations = {
+export type DealWithRelations = DealPhaseFields & {
   id: string;
   name: string;
   stage_id: string;
@@ -108,6 +110,24 @@ function withDealDefaults(row: Record<string, unknown>): DealWithRelations {
     recurring_frequency: null,
     recurring_start_date: null,
     recurring_status: null,
+    current_phase: "crm",
+    crm_pipeline_id: null,
+    crm_stage_id: null,
+    crm_status: (row.status as "open" | "won" | "lost" | undefined) ?? "open",
+    crm_closed_at: null,
+    crm_closed_by_user_id: null,
+    crm_loss_reason: null,
+    crm_loss_comment: null,
+    crm_competitor: null,
+    crm_reopen_at: null,
+    crm_last_stage_id: null,
+    sales_pipeline_id: null,
+    sales_stage_id: null,
+    sales_status: "open",
+    sales_closed_at: null,
+    sales_closed_by_user_id: null,
+    sales_closure_comment: null,
+    sales_last_stage_id: null,
     ...row,
   } as DealWithRelations;
 }
@@ -116,6 +136,10 @@ async function selectDeals(
   supabase: SupabaseClient,
   build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string } | null }>
 ) {
+  const phase = await build(PHASE_DEAL_COLUMNS);
+  if (!phase.error) return phase;
+  if (phase.error.code !== "42703") return phase;
+
   const extended = await build(EXTENDED_DEAL_COLUMNS);
   if (!extended.error) return extended;
   if (extended.error.code !== "42703") return extended;

@@ -124,24 +124,58 @@ export async function moveDealStage(params: {
   if (toStage.is_locked && wasAtDefaultProbability && toStage.default_probability !== null) {
     updates.probability = toStage.default_probability;
   }
+  // Les colonnes sales_* (0036) sont la seule source de vérité de l'Historique
+  // Vente — jamais crm_status, jamais déduites du statut CRM (§9/24 du
+  // parcours de clôture). Elles sont écrites en miroir des colonnes legacy
+  // status/won_at/lost_at/loss_reason ci-dessous, jamais l'inverse.
   if (isWon) {
+    const now = new Date().toISOString();
     updates.status = "won";
-    updates.won_at = new Date().toISOString();
+    updates.won_at = now;
     updates.lost_at = null;
     updates.loss_reason = null;
     updates.loss_comment = null;
+    updates.sales_status = "won";
+    updates.sales_closed_at = now;
+    updates.sales_closed_by_user_id = user.id;
+    updates.sales_closure_comment = null;
+    updates.sales_last_stage_id = deal.stage_id;
+    updates.sales_pipeline_id = toStage.pipeline_id;
+    updates.sales_stage_id = toStageId;
+    updates.current_phase = "sales";
   } else if (isLost) {
+    const now = new Date().toISOString();
     updates.status = "lost";
-    updates.lost_at = new Date().toISOString();
+    updates.lost_at = now;
     updates.won_at = null;
     updates.loss_reason = lossReason ?? "other";
     updates.loss_comment = lossComment?.trim() || null;
+    updates.sales_status = "lost";
+    updates.sales_closed_at = now;
+    updates.sales_closed_by_user_id = user.id;
+    updates.sales_closure_comment = lossComment?.trim() || null;
+    updates.sales_last_stage_id = deal.stage_id;
+    updates.sales_pipeline_id = toStage.pipeline_id;
+    updates.sales_stage_id = toStageId;
+    updates.current_phase = "sales";
   } else if (toStage.is_locked && deal.status !== "open") {
     updates.status = "open";
     updates.won_at = null;
     updates.lost_at = null;
     updates.loss_reason = null;
     updates.loss_comment = null;
+    updates.sales_status = "open";
+    updates.sales_closed_at = null;
+    updates.sales_closed_by_user_id = null;
+    updates.sales_closure_comment = null;
+    updates.sales_pipeline_id = toStage.pipeline_id;
+    updates.sales_stage_id = toStageId;
+  } else if (toStage.is_locked) {
+    // Simple changement d'étape dans le Pipeline Vente (ex. R1 -> R2) : garde
+    // sales_stage_id synchronisé pour que l'ancienne étape affichée dans
+    // l'Historique reflète toujours la dernière position réelle.
+    updates.sales_pipeline_id = toStage.pipeline_id;
+    updates.sales_stage_id = toStageId;
   }
 
   const { error: updateError } = await supabase
@@ -196,6 +230,88 @@ export async function moveDealStage(params: {
 
   revalidatePath("/ventes");
   revalidatePath("/crm/affaires");
+  return { success: true };
+}
+
+export type ReopenSalesDealParams = {
+  dealId: string;
+  pipelineId: string;
+  stageId: string;
+  ownerId?: string;
+};
+
+// Réouverture depuis l'Historique Vente (§12) : ne supprime jamais la
+// clôture précédente (le deal_stage_transitions de la clôture reste dans la
+// timeline) — remet juste sales_status="open" et repositionne l'affaire.
+export async function reopenSalesDeal(params: ReopenSalesDealParams): Promise<MoveDealResult> {
+  const { dealId, pipelineId, stageId, ownerId } = params;
+  if (!dealId || !pipelineId || !stageId) return { error: "Requête invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  const { data: stage } = await supabase
+    .from("pipeline_stages")
+    .select("id, pipeline_id")
+    .eq("id", stageId)
+    .eq("pipeline_id", pipelineId)
+    .eq("workspace_id", workspace.id)
+    .maybeSingle();
+  if (!stage) return { error: "Étape introuvable dans ce pipeline." };
+
+  const { data: deal, error: dealError } = await supabase
+    .from("deals")
+    .select("id, stage_id")
+    .eq("id", dealId)
+    .eq("workspace_id", workspace.id)
+    .single();
+  if (dealError || !deal) return { error: "Affaire introuvable." };
+
+  const position = await nextDealPosition(supabase, stageId);
+
+  const updates: Record<string, unknown> = {
+    stage_id: stageId,
+    position,
+    status: "open",
+    won_at: null,
+    lost_at: null,
+    sales_status: "open",
+    sales_pipeline_id: pipelineId,
+    sales_stage_id: stageId,
+    current_phase: "sales",
+    // sales_closed_at/sales_closure_comment/loss_reason volontairement
+    // conservés : la clôture précédente reste visible dans la timeline.
+  };
+  if (ownerId) updates.owner_id = ownerId;
+
+  const { error } = await supabase
+    .from("deals")
+    .update(updates)
+    .eq("id", dealId)
+    .eq("workspace_id", workspace.id);
+  if (error) return { error: error.message };
+
+  await supabase.from("deal_stage_transitions").insert({
+    deal_id: dealId,
+    from_stage_id: deal.stage_id,
+    to_stage_id: stageId,
+    from_pipeline_id: null,
+    to_pipeline_id: pipelineId,
+    actor_id: user.id,
+    included_in_stats: false,
+    exclusion_reason: "Réouverture depuis l'historique Vente",
+    workspace_id: workspace.id,
+  });
+
+  await logActivity(supabase, {
+    entityType: "deal",
+    entityId: dealId,
+    actorId: user.id,
+    type: "sales_deal_reopened",
+    payload: {},
+  });
+
+  revalidatePath("/ventes");
+  revalidatePath("/ventes/historique");
   return { success: true };
 }
 
