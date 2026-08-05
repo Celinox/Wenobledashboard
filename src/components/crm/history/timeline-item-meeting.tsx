@@ -66,7 +66,14 @@ export function TimelineItemMeeting({
         </div>
       </button>
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      {/* Ce composant s'ouvre toujours depuis une fiche Prospect/Affaire déjà
+          affichée dans son propre Sheet — deux Sheet modaux empilés (chacun
+          avec son propre verrouillage de scroll/focus) pouvaient laisser la
+          page entière bloquée après fermeture (bug réel : sélectionner une
+          affaire dans AssociateDealControl, ou fermer cette fiche, ne
+          répondait plus). `modal={false}` désactive le verrouillage global
+          pour ce niveau imbriqué — le Sheet parent reste modal normalement. */}
+      <Sheet open={open} onOpenChange={setOpen} modal={false}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>{meeting.title}</SheetTitle>
@@ -94,14 +101,16 @@ export function TimelineItemMeeting({
               <p className="text-sm">{meeting.participants.map((p) => p.name).join(", ")}</p>
             </div>
 
-            {meeting.summary && (
-              <div>
-                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Résumé
-                </p>
+            <div>
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Résumé
+              </p>
+              {meeting.summary ? (
                 <p className="text-sm">{meeting.summary}</p>
-              </div>
-            )}
+              ) : (
+                <p className="text-sm italic text-muted-foreground">Résumé en cours de génération</p>
+              )}
+            </div>
 
             {meeting.key_points.length > 0 && (
               <div>
@@ -157,11 +166,11 @@ export function TimelineItemMeeting({
                 <a
                   href={meeting.transcript_url}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-sm text-accent-purple hover:underline"
                 >
                   <FileText className="size-3.5" />
-                  Voir la transcription complète
+                  Ouvrir dans Fireflies
                   <ExternalLink className="size-3" />
                 </a>
               ) : (

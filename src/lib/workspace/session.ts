@@ -62,7 +62,12 @@ export const getActiveWorkspaceSession = cache(async (): Promise<ActiveWorkspace
     .eq("status", "active")
     .order("joined_at", { ascending: true });
 
-  if (error) throw error;
+  // Ne jamais `throw error` avec l'objet Supabase brut : ce n'est pas une
+  // vraie instance `Error`, donc Next.js ne peut pas en sérialiser le
+  // message pour le client — l'erreur remonte alors illisible
+  // (`{code: ..., details: ..., hint: ..., message: ...}`). On enveloppe
+  // pour que le vrai message Postgres s'affiche enfin.
+  if (error) throw new Error(`Échec de résolution du workspace actif : ${error.message} (code ${error.code})`, { cause: error });
 
   const memberships = ((data ?? []) as unknown as MembershipRow[])
     .map(normalizeWorkspace)
@@ -79,12 +84,22 @@ export const getActiveWorkspaceSession = cache(async (): Promise<ActiveWorkspace
 
 /**
  * Variante stricte pour pages/composants serveur et Server Actions : redirige
- * vers /login si non authentifié ou sans workspace valide. À utiliser à la
- * place de tout `auth.getUser()` direct dès qu'une donnée liée au workspace
- * est en jeu.
+ * vers /login si non authentifié, ou vers /sans-acces si authentifié mais
+ * sans aucun workspace actif. Distinguer les deux cas est important : un
+ * utilisateur authentifié sans workspace renvoyé vers /login boucle à
+ * l'infini (le middleware renvoie tout utilisateur authentifié loin de
+ * /login), ce qui remonte comme une erreur serveur générique côté navigateur
+ * — un compte Supabase créé sans être ensuite rattaché via Paramètres >
+ * Membres tombe exactement dans ce cas. À utiliser à la place de tout
+ * `auth.getUser()` direct dès qu'une donnée liée au workspace est en jeu.
  */
 export async function requireActiveWorkspace(): Promise<ActiveWorkspaceSession> {
   const session = await getActiveWorkspaceSession();
-  if (!session) redirect("/login");
-  return session;
+  if (session) return session;
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  redirect(user ? "/sans-acces" : "/login");
 }

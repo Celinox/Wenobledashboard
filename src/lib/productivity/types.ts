@@ -67,6 +67,7 @@ export type ProductivityTask = {
   category_id: string | null;
   linked_entity_type: string | null;
   linked_entity_id: string | null;
+  calendar_sync_enabled: boolean;
   position: number;
   completed_at: string | null;
   final_actual_seconds: number | null;

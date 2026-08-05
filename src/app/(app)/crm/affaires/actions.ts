@@ -342,6 +342,17 @@ export async function createDeal(formData: FormData) {
 
   await applySourceId(supabase, deal.id, workspace.id, formData);
 
+  // Traçabilité de conversion (audit CRM §20-21) : la première affaire créée
+  // pour un prospect le marque comme converti, sans jamais le supprimer ni
+  // écraser une conversion déjà enregistrée (un prospect peut avoir
+  // plusieurs affaires — seule la première compte comme "conversion").
+  await supabase
+    .from("prospects")
+    .update({ converted_at: new Date().toISOString(), converted_deal_id: deal.id })
+    .eq("id", fields.prospect_id)
+    .eq("workspace_id", workspace.id)
+    .is("converted_at", null);
+
   await logActivity(supabase, {
     entityType: "deal",
     entityId: deal.id,
@@ -351,6 +362,7 @@ export async function createDeal(formData: FormData) {
   });
 
   revalidatePath("/crm/affaires");
+  revalidatePath("/crm/prospects");
   return { success: true, dealId: deal.id as string };
 }
 

@@ -108,7 +108,10 @@ export function TimelineItemEmail({
         </div>
       </button>
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      {/* Sheet imbriqué dans une fiche Prospect/Affaire déjà ouverte (même
+          Sheet parent) — non-modal pour éviter le blocage de page constaté
+          avec deux Sheet modaux empilés (cf. timeline-item-meeting.tsx). */}
+      <Sheet open={open} onOpenChange={setOpen} modal={false}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>{latest.subject}</SheetTitle>

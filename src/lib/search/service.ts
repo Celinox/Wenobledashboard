@@ -53,7 +53,7 @@ async function searchDeals(ctx: Ctx): Promise<SearchResultItem[]> {
     const { data, error } = await ctx.supabase
       .from("deals")
       .select(
-        "id, workspace_id, name, note, amount, currency, status, updated_at:created_at, owner:profiles!deals_owner_id_fkey(full_name, email), prospect:prospects(first_name, last_name, company)"
+        "id, workspace_id, name, note, amount, currency, status, updated_at:created_at, owner:profiles!deals_owner_id_fkey(full_name, email), prospect:prospects!deals_prospect_id_fkey(first_name, last_name, company)"
       )
       .eq("workspace_id", ctx.workspaceId)
       .or(orIlike(["name", "note"], pattern))

@@ -70,6 +70,7 @@ export function CalendarShell({
   currentUserId,
   members,
   myPersonalCalendarId,
+  boardId,
   scheduledTasks,
   snapMinutes,
   workingHours,
@@ -83,6 +84,7 @@ export function CalendarShell({
   currentUserId: string;
   members: { id: string; name: string; avatarUrl: string | null }[];
   myPersonalCalendarId: string | null;
+  boardId: string | null;
   scheduledTasks: ProductivityTask[];
   snapMinutes: number;
   workingHours: WorkingHoursConfiguration;
@@ -99,7 +101,18 @@ export function CalendarShell({
   const dayObjects = days.map((d) => new Date(d));
 
   const editableCalendars = calendars.filter((c) => c.access.canCreate).map((c) => c.calendar);
-  const taskOccurrences = scheduledTasks.map(taskToOccurrence).filter((o): o is EventOccurrence => Boolean(o));
+  // Les tâches synchronisées (§6 de la synchro Productivity↔Calendrier) ont
+  // désormais une vraie ligne calendar_events (linked_entity_type =
+  // "productivity_task") déjà présente dans `occurrences` — ne pas la
+  // dupliquer avec la synthèse virtuelle, réservée aux tâches jamais
+  // synchronisées (rétrocompatibilité, aucune donnée existante perdue).
+  const linkedTaskIds = new Set(
+    occurrences.filter((o) => o.event.linked_entity_type === "productivity_task").map((o) => o.event.linked_entity_id)
+  );
+  const taskOccurrences = scheduledTasks
+    .filter((t) => !linkedTaskIds.has(t.id))
+    .map(taskToOccurrence)
+    .filter((o): o is EventOccurrence => Boolean(o));
   const allOccurrences = [...occurrences, ...taskOccurrences];
 
   function navigate(params: Record<string, string>) {
@@ -260,6 +273,7 @@ export function CalendarShell({
             days={dayObjects}
             occurrences={allOccurrences}
             currentUserId={currentUserId}
+            boardId={boardId}
             snapMinutes={snapMinutes}
             availabilityOnly={view === "availability"}
             onSlotClick={openCreateDialog}

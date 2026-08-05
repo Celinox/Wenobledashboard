@@ -16,10 +16,12 @@ import { ProspectForm } from "./prospect-form";
 
 export function CreateProspectDialog({
   profiles,
+  currentProfileId,
   triggerLabel = "Nouveau prospect",
   onCreated,
 }: {
   profiles: ProfileRow[];
+  currentProfileId?: string | null;
   triggerLabel?: string;
   onCreated?: (prospectId: string) => void;
 }) {
@@ -43,6 +45,7 @@ export function CreateProspectDialog({
           action={createProspect}
           profiles={profiles}
           submitLabel="Créer"
+          defaultValues={currentProfileId ? { ownerId: currentProfileId } : undefined}
           onSuccess={(prospectId) => {
             setOpen(false);
             if (prospectId) onCreated?.(prospectId);

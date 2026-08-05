@@ -34,7 +34,7 @@ export default async function ProspectsPage() {
     <div className="p-8">
       <div className="mb-4 flex items-center justify-end gap-2">
         <ImportProspectsDialog />
-        <CreateProspectDialog profiles={profiles} />
+        <CreateProspectDialog profiles={profiles} currentProfileId={currentProfileId} />
       </div>
 
       {prospects.length === 0 ? (
@@ -42,7 +42,7 @@ export default async function ProspectsPage() {
           icon={Users}
           title="Aucun prospect pour l'instant"
           description="Ajoute ton premier prospect pour commencer à le relier à des affaires."
-          action={<CreateProspectDialog profiles={profiles} />}
+          action={<CreateProspectDialog profiles={profiles} currentProfileId={currentProfileId} />}
         />
       ) : (
         <ProspectsTable

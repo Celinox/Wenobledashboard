@@ -5,12 +5,40 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { getBoardAccess } from "./access";
 import { getBoardById, getTaskClosureSummary, getTimeEntriesForTask } from "./queries";
+import { syncTaskCalendarEvent } from "./calendar-sync";
 import type { BoardVisibility, TaskPriority, TaskStatus } from "./types";
+
+// Best-effort : reflète l'état courant de la tâche dans le calendrier
+// (Productivity → Calendrier, §7). Ne doit jamais faire échouer la mutation
+// principale — une erreur de synchro est avalée plutôt que remontée.
+async function syncCalendarForTask(supabase: SupabaseClient, workspaceId: string, taskId: string) {
+  try {
+    const { data: task } = await supabase
+      .from("productivity_tasks")
+      .select("id, title, owner_user_id, status, planned_date, planned_time, estimated_minutes, calendar_sync_enabled, archived_at")
+      .eq("id", taskId)
+      .maybeSingle();
+    if (!task) return;
+    await syncTaskCalendarEvent(supabase, workspaceId, {
+      id: task.id as string,
+      title: task.title as string,
+      owner_user_id: task.owner_user_id as string,
+      status: task.archived_at ? "cancelled" : (task.status as string),
+      planned_date: task.planned_date as string | null,
+      planned_time: task.planned_time as string | null,
+      estimated_minutes: task.estimated_minutes as number | null,
+      calendar_sync_enabled: task.calendar_sync_enabled as boolean,
+    });
+  } catch {
+    // silencieux — la tâche reste correcte même si le reflet calendrier échoue
+  }
+}
 
 function revalidateProductivity() {
   revalidatePath("/productivity");
   revalidatePath("/productivity/equipe");
   revalidatePath("/productivity/termine");
+  revalidatePath("/calendrier");
 }
 
 async function requireEditableBoard(supabase: SupabaseClient, workspaceId: string, userId: string, boardId: string, needCreateOnly = false) {
@@ -72,17 +100,20 @@ export async function createTask(formData: FormData) {
     description: String(formData.get("description") ?? "").trim() || null,
     priority: String(formData.get("priority") ?? "normal"),
     planned_date: String(formData.get("plannedDate") ?? "") || null,
+    planned_time: String(formData.get("plannedTime") ?? "") || null,
     due_date: String(formData.get("dueDate") ?? "") || null,
     estimated_minutes: formData.get("estimatedMinutes") ? Number(formData.get("estimatedMinutes")) : null,
     category_id: String(formData.get("categoryId") ?? "") || null,
     notes: String(formData.get("notes") ?? "").trim() || null,
+    calendar_sync_enabled: formData.get("calendarSyncEnabled") === "true",
   };
 
-  const { error } = await supabase.from("productivity_tasks").insert(values);
+  const { data, error } = await supabase.from("productivity_tasks").insert(values).select("id").single();
   if (error) return { error: error.message };
 
+  await syncCalendarForTask(supabase, workspace.id, data.id as string);
   revalidateProductivity();
-  return { success: true };
+  return { success: true, taskId: data.id as string };
 }
 
 export async function createSubtask(formData: FormData) {
@@ -124,6 +155,7 @@ export async function updateTask(formData: FormData) {
     ["description", "description"],
     ["priority", "priority"],
     ["plannedDate", "planned_date"],
+    ["plannedTime", "planned_time"],
     ["dueDate", "due_date"],
     ["categoryId", "category_id"],
     ["notes", "notes"],
@@ -138,10 +170,14 @@ export async function updateTask(formData: FormData) {
     const raw = formData.get("estimatedMinutes");
     values.estimated_minutes = raw ? Number(raw) : null;
   }
+  if (formData.has("calendarSyncEnabled")) {
+    values.calendar_sync_enabled = formData.get("calendarSyncEnabled") === "true";
+  }
 
   const { error } = await supabase.from("productivity_tasks").update(values).eq("id", taskId);
   if (error) return { error: error.message };
 
+  await syncCalendarForTask(supabase, workspace.id, taskId);
   revalidateProductivity();
   return { success: true };
 }
@@ -175,6 +211,7 @@ export async function setTaskStatus(formData: FormData) {
     }
   }
 
+  await syncCalendarForTask(supabase, workspace.id, taskId);
   revalidateProductivity();
   return { success: true };
 }
@@ -209,6 +246,7 @@ export async function moveTaskDate(formData: FormData) {
   const { error } = await supabase.from("productivity_tasks").update({ planned_date: plannedDate }).eq("id", taskId);
   if (error) return { error: error.message };
 
+  await syncCalendarForTask(supabase, workspace.id, taskId);
   revalidateProductivity();
   return { success: true };
 }
@@ -225,6 +263,7 @@ export async function archiveTask(formData: FormData) {
   const { error } = await supabase.from("productivity_tasks").update({ archived_at: new Date().toISOString() }).eq("id", taskId);
   if (error) return { error: error.message };
 
+  await syncCalendarForTask(supabase, workspace.id, taskId);
   revalidateProductivity();
   return { success: true };
 }
@@ -381,6 +420,7 @@ export async function closeTask(formData: FormData) {
       .in("id", openSubtasks.map((s) => s.id as string));
   }
 
+  await syncCalendarForTask(supabase, workspace.id, taskId);
   revalidateProductivity();
   return { success: true, openSubtasksCount: cascadeSubtasks ? 0 : openSubtasks.length };
 }
@@ -415,6 +455,7 @@ export async function reopenTask(formData: FormData) {
     await supabase.from("productivity_task_closures").update({ reopened_at: new Date().toISOString() }).eq("id", lastClosure.id as string);
   }
 
+  await syncCalendarForTask(supabase, workspace.id, taskId);
   revalidateProductivity();
   return { success: true };
 }

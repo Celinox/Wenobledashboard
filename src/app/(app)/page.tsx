@@ -49,9 +49,13 @@ function IndicatorCard({
 export default async function DashboardPage() {
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
-  const pipeline = await getSalesPipeline(supabase, workspace.id);
-  const deals = await getAllDeals(supabase, workspace.id);
-  const objective = await getActiveObjective(supabase, workspace.id);
+  // Trois requêtes indépendantes (aucune ne dépend du résultat d'une autre) —
+  // parties en parallèle plutôt qu'enchaînées, cf. diagnostic chargement.
+  const [pipeline, deals, objective] = await Promise.all([
+    getSalesPipeline(supabase, workspace.id),
+    getAllDeals(supabase, workspace.id),
+    getActiveObjective(supabase, workspace.id),
+  ]);
   const progress = objective ? computeObjectiveProgress(objective, deals) : null;
 
   const r1StageId = pipeline ? findStageId(pipeline.stages, "R1") : null;

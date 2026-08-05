@@ -4,8 +4,10 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { updateEvent } from "@/lib/calendar/actions";
+import { moveTaskDate } from "@/lib/productivity/actions";
 import { COLOR_CLASSES } from "@/lib/calendar/types";
 import type { CalendarColor, EventOccurrence } from "@/lib/calendar/types";
+import { layoutOverlaps } from "../_lib/overlap-layout";
 
 const MINUTES_IN_DAY = 24 * 60;
 
@@ -26,6 +28,7 @@ export function TimeGridView({
   days,
   occurrences,
   currentUserId,
+  boardId = null,
   snapMinutes = 5,
   hourHeight = 56,
   availabilityOnly = false,
@@ -35,6 +38,7 @@ export function TimeGridView({
   days: Date[];
   occurrences: EventOccurrence[];
   currentUserId: string;
+  boardId?: string | null;
   snapMinutes?: number;
   hourHeight?: number;
   availabilityOnly?: boolean;
@@ -56,7 +60,23 @@ export function TimeGridView({
     previewEndMin: number;
   } | null>(null);
   const [selectState, setSelectState] = useState<{ dayIndex: number; anchorMin: number; currentMin: number } | null>(null);
+  // Mise à jour optimiste : dès le relâchement, la nouvelle position est
+  // conservée ici et affichée immédiatement, avant même que la sauvegarde
+  // serveur ne parte. Sans ça, `dragState` repasse à null et le rendu
+  // retombe un instant sur la position d'origine (les `occurrences` du
+  // parent n'ont pas encore été rafraîchies) avant de sauter à la nouvelle
+  // position une fois `router.refresh()` résolu — c'est le "retour temporaire
+  // à l'ancienne position" du diagnostic. Effacé au succès (le refresh a
+  // alors la bonne donnée) ou restauré à l'ancienne position en cas d'échec.
+  const [optimisticMoves, setOptimisticMoves] = useState<Map<string, { dayIndex: number; startMin: number; endMin: number; savedAt: "saving" | "saved" | "error" }>>(new Map());
   const containerRef = useRef<HTMLDivElement>(null);
+  // Le navigateur émet toujours un `click` juste après le `pointerup` qui
+  // termine un glisser-déposer, même sur le même élément — sans ce garde-fou,
+  // ce clic fantôme rouvrait la fiche (ou, pour une tâche, redirigeait vers
+  // Productivity) juste après chaque déplacement. Positionné en ref (pas en
+  // state) car il doit être lu de façon synchrone par le handler `onClick`
+  // qui suit immédiatement le `pointerup` dans la même passe du navigateur.
+  const justDraggedRef = useRef(false);
 
   function snap(minutes: number): number {
     return Math.round(minutes / snapMinutes) * snapMinutes;
@@ -68,6 +88,7 @@ export function TimeGridView({
 
   function handlePointerDown(e: React.PointerEvent, occurrence: EventOccurrence, mode: "move" | "resize") {
     e.stopPropagation();
+    e.preventDefault();
     (e.target as Element).setPointerCapture(e.pointerId);
     const startMin = minutesSinceMidnight(occurrence.occurrenceStart);
     const endMin = minutesSinceMidnight(occurrence.occurrenceEnd) || MINUTES_IN_DAY;
@@ -143,11 +164,67 @@ export function TimeGridView({
       setDragState(null);
       return;
     }
+    // Un vrai déplacement a eu lieu : le `click` natif que le navigateur va
+    // émettre juste après ce `pointerup` (sur le même élément) ne doit pas
+    // rouvrir la fiche ni naviguer — voir `justDraggedRef`.
+    justDraggedRef.current = true;
     const dayBase = new Date(days[previewDayIndex]);
     dayBase.setHours(0, 0, 0, 0);
     const newStart = new Date(dayBase.getTime() + previewStartMin * 60000);
     const newEnd = new Date(dayBase.getTime() + previewEndMin * 60000);
     setDragState(null);
+
+    // Une tâche affichée dans le calendrier est un pseudo-événement (id
+    // `task-<uuid>`, jamais une ligne réelle de `calendar_events`) — l'écrire
+    // via `updateEvent` échouerait systématiquement. Elle n'a pas d'horaire
+    // propre (seulement une date), donc seul un changement de JOUR est
+    // persisté ; un simple réajustement vertical/de durée ne modifie rien de
+    // réel et est silencieusement ignoré plutôt que de prétendre sauvegarder.
+    if (occurrence.event.linked_entity_type === "productivity_task") {
+      const taskId = occurrence.event.linked_entity_id;
+      const originalDayIso = days[dragState.originalDayIndex].toISOString().slice(0, 10);
+      const newDayIso = newStart.toISOString().slice(0, 10);
+      if (!taskId || !boardId || newDayIso === originalDayIso) return;
+
+      const eventKey = occurrence.event.id;
+      setOptimisticMoves((prev) => {
+        const next = new Map(prev);
+        next.set(eventKey, { dayIndex: previewDayIndex, startMin: previewStartMin, endMin: previewEndMin, savedAt: "saving" });
+        return next;
+      });
+
+      const fd = new FormData();
+      fd.set("taskId", taskId);
+      fd.set("boardId", boardId);
+      fd.set("plannedDate", newDayIso);
+
+      moveTaskDate(fd).then((result) => {
+        if (result?.error) {
+          toast.error(result.error || "Le déplacement n'a pas pu être enregistré. La tâche a été remise à son ancienne position.");
+          setOptimisticMoves((prev) => {
+            const next = new Map(prev);
+            next.delete(eventKey);
+            return next;
+          });
+          return;
+        }
+        setOptimisticMoves((prev) => {
+          const next = new Map(prev);
+          const current = next.get(eventKey);
+          if (current) next.set(eventKey, { ...current, savedAt: "saved" });
+          return next;
+        });
+        router.refresh();
+        setTimeout(() => {
+          setOptimisticMoves((prev) => {
+            const next = new Map(prev);
+            next.delete(eventKey);
+            return next;
+          });
+        }, 600);
+      });
+      return;
+    }
 
     const isRecurringBase = Boolean(occurrence.event.recurrence_rule) && !occurrence.event.recurrence_parent_id;
     let scope: "this" | "following" | "all" = "all";
@@ -158,6 +235,16 @@ export function TimeGridView({
       else if (choice === "1") scope = "this";
       else return;
     }
+
+    // Le déplacement visuel est déjà fait (dragState en pilotait l'aperçu) ;
+    // on le fige ici comme donnée optimiste pendant que la sauvegarde part en
+    // arrière-plan — jamais d'attente serveur avant que l'événement bouge à l'écran.
+    const eventKey = occurrence.event.id;
+    setOptimisticMoves((prev) => {
+      const next = new Map(prev);
+      next.set(eventKey, { dayIndex: previewDayIndex, startMin: previewStartMin, endMin: previewEndMin, savedAt: "saving" });
+      return next;
+    });
 
     const fd = new FormData();
     fd.set("eventId", occurrence.event.id);
@@ -172,8 +259,32 @@ export function TimeGridView({
     fd.set("endsAt", newEnd.toISOString());
 
     updateEvent(fd).then((result) => {
-      if (result?.error) toast.error(result.error);
-      else router.refresh();
+      if (result?.error) {
+        toast.error(result.error || "Le déplacement n'a pas pu être enregistré. L'événement a été remis à son ancienne position.");
+        setOptimisticMoves((prev) => {
+          const next = new Map(prev);
+          next.delete(eventKey);
+          return next;
+        });
+        return;
+      }
+      // Succès silencieux (pas de toast) : on garde l'aperçu optimiste un
+      // court instant le temps que router.refresh() ramène la vraie donnée,
+      // puis on relâche l'override pour repasser sur les props à jour.
+      setOptimisticMoves((prev) => {
+        const next = new Map(prev);
+        const current = next.get(eventKey);
+        if (current) next.set(eventKey, { ...current, savedAt: "saved" });
+        return next;
+      });
+      router.refresh();
+      setTimeout(() => {
+        setOptimisticMoves((prev) => {
+          const next = new Map(prev);
+          next.delete(eventKey);
+          return next;
+        });
+      }, 600);
     });
   }
 
@@ -189,8 +300,32 @@ export function TimeGridView({
       </div>
       <div ref={containerRef} className="flex flex-1 overflow-x-auto">
         {days.map((day, dayIndex) => {
-          const dayOccurrences = occurrencesForDay(day).filter((o) => !(dragState?.occurrence === o && dragState.previewDayIndex !== dayIndex));
+          const dayOccurrences = occurrencesForDay(day)
+            .filter((o) => !(dragState?.occurrence === o && dragState.previewDayIndex !== dayIndex))
+            .filter((o) => {
+              const override = optimisticMoves.get(o.event.id);
+              return !(override && override.dayIndex !== dayIndex);
+            });
           const draggedIntoThisDay = dragState && dragState.previewDayIndex === dayIndex && dragState.originalDayIndex !== dayIndex ? dragState.occurrence : null;
+          // Un événement déplacé optimistiquement vers CE jour depuis un autre
+          // jour n'apparaît pas dans `occurrencesForDay(day)` (basé sur sa date
+          // d'origine) — il faut le rattacher ici explicitement.
+          const optimisticIntoThisDay = occurrences.filter((o) => {
+            const override = optimisticMoves.get(o.event.id);
+            if (!override || override.dayIndex !== dayIndex) return false;
+            const originalDayIndex = days.findIndex((d) => sameDay(d, new Date(o.occurrenceStart)));
+            return originalDayIndex !== dayIndex;
+          });
+          const itemsForDay = [...dayOccurrences, ...(draggedIntoThisDay ? [draggedIntoThisDay] : []), ...optimisticIntoThisDay];
+
+          function getTimes(o: EventOccurrence) {
+            if (dragState?.occurrence === o) return { start: dragState.previewStartMin, end: dragState.previewEndMin };
+            const override = optimisticMoves.get(o.event.id);
+            if (override) return { start: override.startMin, end: override.endMin };
+            return { start: minutesSinceMidnight(o.occurrenceStart), end: minutesSinceMidnight(o.occurrenceEnd) || MINUTES_IN_DAY };
+          }
+
+          const overlapLayout = layoutOverlaps(itemsForDay, (o) => getTimes(o).start, (o) => getTimes(o).end);
           return (
             <div key={day.toISOString()} className="relative min-w-[120px] flex-1 border-r border-border last:border-r-0">
               <div className="h-8 border-b border-border p-1 text-center text-xs font-medium text-foreground">
@@ -215,15 +350,21 @@ export function TimeGridView({
                     }}
                   />
                 )}
-                {[...dayOccurrences, ...(draggedIntoThisDay ? [draggedIntoThisDay] : [])].map((o) => {
+                {itemsForDay.map((o) => {
                   const isDragging = dragState?.occurrence === o;
-                  const startMin = isDragging ? dragState.previewStartMin : minutesSinceMidnight(o.occurrenceStart);
-                  const endMin = isDragging ? dragState.previewEndMin : minutesSinceMidnight(o.occurrenceEnd) || MINUTES_IN_DAY;
+                  const { start: startMin, end: endMin } = getTimes(o);
                   const top = startMin * minuteHeight;
                   const height = Math.max(16, (endMin - startMin) * minuteHeight);
                   const isPrivateToOthers = o.event.visibility === "private" && o.event.organizer_user_id !== currentUserId;
                   const colorKey: CalendarColor = (o.event.color ?? "orange") as CalendarColor;
                   const colors = o.event.linked_entity_type ? COLOR_CLASSES.blue : isPrivateToOthers ? COLOR_CLASSES.gray : COLOR_CLASSES[colorKey] ?? COLOR_CLASSES.orange;
+                  const saveStatus = optimisticMoves.get(o.event.id)?.savedAt;
+                  // Placement côte à côte des événements simultanés — jamais
+                  // dessinés l'un sur l'autre (cf. moteur de chevauchement).
+                  const { column, columnCount } = overlapLayout.get(o) ?? { column: 0, columnCount: 1 };
+                  const gapPct = 1.5;
+                  const widthPct = 100 / columnCount;
+                  const leftPct = column * widthPct;
                   return (
                     <div
                       key={`${o.event.id}-${o.occurrenceStart}`}
@@ -233,16 +374,29 @@ export function TimeGridView({
                           ? undefined
                           : (e) => {
                               e.stopPropagation();
+                              e.preventDefault();
+                              if (justDraggedRef.current) {
+                                justDraggedRef.current = false;
+                                return;
+                              }
                               if (!dragState) onEventClick(o);
                             }
                       }
-                      style={{ top, height }}
-                      className={`absolute inset-x-0.5 overflow-hidden rounded border px-1 py-0.5 text-[11px] leading-tight ${availabilityOnly ? "cursor-default" : "cursor-grab"} ${colors.bg} ${colors.border} ${colors.text} ${isDragging ? "opacity-70 shadow-md" : ""}`}
+                      style={{
+                        top,
+                        height,
+                        left: `calc(${leftPct}% + 2px)`,
+                        width: `calc(${widthPct}% - ${gapPct * 2}px)`,
+                        zIndex: isDragging ? 20 : columnCount - column,
+                      }}
+                      title={availabilityOnly || isPrivateToOthers ? "Occupé" : o.event.title}
+                      className={`absolute overflow-hidden rounded border px-1 py-0.5 text-[11px] leading-tight select-none ${availabilityOnly ? "cursor-default" : "cursor-grab"} ${colors.bg} ${colors.border} ${colors.text} ${isDragging ? "opacity-70 shadow-md" : ""}`}
                     >
                       <span className="flex items-center gap-1 font-medium">
                         <span className={`size-1.5 shrink-0 rounded-full ${colors.dot}`} />
-                        {availabilityOnly || isPrivateToOthers ? "Occupé" : o.event.title}
+                        <span className="truncate">{availabilityOnly || isPrivateToOthers ? "Occupé" : o.event.title}</span>
                       </span>
+                      {saveStatus === "saving" && <span className="block text-[9px] italic opacity-80">Enregistrement…</span>}
                       {!availabilityOnly && (
                         <div
                           onPointerDown={(e) => {

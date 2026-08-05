@@ -34,10 +34,12 @@ export async function getBoardAccess(
   ]);
 
   let canView = explicit.has("view") || explicit.has("edit") || explicit.has("manage");
-  if (!canView && teamViewDecision.allowed) {
-    if (board.visibility === "team") canView = true;
-    if (board.visibility === "managers") canView = true; // le rôle qui accorde team.view est déjà un rôle de supervision (manager/admin/owner)
-  }
+  // Visibilité "team" : lecture par défaut pour TOUT membre actif du
+  // workspace (§2 du correctif Équipe) — indépendante du rôle RBAC, qui ne
+  // gouverne que la visibilité "managers" (supervision) et les droits
+  // d'écriture (canEdit/canCreateTask/canViewTime restent gérés plus bas).
+  if (!canView && board.visibility === "team") canView = true;
+  if (!canView && teamViewDecision.allowed && board.visibility === "managers") canView = true; // le rôle qui accorde team.view est déjà un rôle de supervision (manager/admin/owner)
   if (board.visibility === "selected" && !canView) canView = false;
 
   const canEdit = canView && (explicit.has("edit") || explicit.has("manage") || editOthersDecision.allowed);

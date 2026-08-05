@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -22,6 +22,8 @@ import { TasksPanel } from "@/components/crm/tasks-panel";
 import { QuickFollowUpButton } from "@/components/crm/quick-follow-up-button";
 import { EntityActionsMenu } from "@/components/crm/entity-actions-menu";
 import { HistorySection } from "@/components/crm/history/history-section";
+import { FirefliesSearchButton } from "./fireflies-search-button";
+import { autoSyncFirefliesForProspect } from "@/lib/crm/fireflies-search";
 
 const dealStatusLabel: Record<string, string> = {
   open: "En cours",
@@ -51,6 +53,14 @@ export function ProspectDetailSheet({
   const [comments, setComments] = useState<Comment[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(false);
+  const [firefliesStatus, setFirefliesStatus] = useState<
+    "idle" | "syncing" | "done" | "error" | "not_connected" | "no_email"
+  >("idle");
+  const [historyReloadTick, setHistoryReloadTick] = useState(0);
+  // Garde-fou côté client (§6) : une vraie ouverture de fiche par
+  // prospect.id ne doit déclencher qu'une seule synchro, même avec le
+  // double montage du React Strict Mode ou un rerender du parent.
+  const syncedProspectIdRef = useRef<string | null>(null);
 
   const refetch = useCallback(
     (showLoading = false) => {
@@ -99,6 +109,32 @@ export function ProspectDetailSheet({
   useEffect(() => {
     if (!open || !prospect) return;
     refetch(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, prospect?.id]);
+
+  useEffect(() => {
+    if (!open || !prospect) return;
+    // Ouverture réelle de la fiche uniquement — jamais depuis un
+    // préchargement de route (ce composant ne rend/monte qu'au clic sur un
+    // prospect, jamais au survol) ni un simple changement d'onglet interne.
+    if (syncedProspectIdRef.current === prospect.id) return;
+    syncedProspectIdRef.current = prospect.id;
+
+    setFirefliesStatus("syncing");
+    autoSyncFirefliesForProspect(prospect.id).then((result) => {
+      if (result.status === "skipped_fresh" || result.status === "done") {
+        setFirefliesStatus("done");
+        if (result.status === "done" && (result.newCount > 0 || result.updatedCount > 0)) {
+          setHistoryReloadTick((t) => t + 1);
+        }
+      } else if (result.status === "skipped_no_email") {
+        setFirefliesStatus("no_email");
+      } else if (result.status === "skipped_not_connected") {
+        setFirefliesStatus("not_connected");
+      } else {
+        setFirefliesStatus("error");
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, prospect?.id]);
 
@@ -222,7 +258,47 @@ export function ProspectDetailSheet({
               )}
             </TabsContent>
 
-            <TabsContent value="historique" className="pt-4">
+            <TabsContent value="historique" className="space-y-3 pt-4">
+              <FirefliesSearchButton
+                prospectId={prospect.id}
+                hasEmail={Boolean(prospect.email && prospect.email.trim())}
+                onResolved={(ok) => {
+                  // Une recherche manuelle réussie prouve que Fireflies est
+                  // joignable — efface tout statut d'erreur automatique
+                  // resté affiché à tort (§5 : ne pas laisser "indisponible"
+                  // affiché alors qu'une recherche manuelle fonctionne).
+                  if (ok) setFirefliesStatus("done");
+                }}
+              />
+              {/* Statut discret de la synchro automatique déclenchée à
+                  l'ouverture — jamais de spinner bloquant, jamais au centre
+                  de la fiche (§11). Distingue une vraie panne de connexion
+                  (§7) d'un échec transitoire qui ne remet pas en cause les
+                  données déjà affichées (§6). */}
+              {firefliesStatus === "syncing" && <p className="text-xs text-muted-foreground">Mise à jour des échanges…</p>}
+              {firefliesStatus === "done" && <p className="text-xs text-muted-foreground">Échanges à jour</p>}
+              {firefliesStatus === "not_connected" && (
+                <p className="text-xs text-muted-foreground">Connexion Fireflies à réactiver (Paramètres &gt; Connexions).</p>
+              )}
+              {firefliesStatus === "error" && (
+                <p className="text-xs text-muted-foreground">
+                  La dernière mise à jour automatique a échoué. Les données existantes restent disponibles.{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => {
+                      syncedProspectIdRef.current = null;
+                      setFirefliesStatus("syncing");
+                      autoSyncFirefliesForProspect(prospect.id, { force: true }).then((r) => {
+                        setFirefliesStatus(r.status === "error" ? "error" : r.status === "skipped_not_connected" ? "not_connected" : "done");
+                        if (r.status === "done" && (r.newCount > 0 || r.updatedCount > 0)) setHistoryReloadTick((t) => t + 1);
+                      });
+                    }}
+                  >
+                    Réessayer
+                  </button>
+                </p>
+              )}
               <HistorySection
                 prospectId={prospect.id}
                 deals={linkedDeals.map((d) => ({ id: d.id, name: d.name }))}
@@ -232,6 +308,7 @@ export function ProspectDetailSheet({
                     ? { title: nextTask.title, dueDate: nextTask.due_date }
                     : null
                 }
+                reloadSignal={historyReloadTick}
               />
             </TabsContent>
 
@@ -239,6 +316,17 @@ export function ProspectDetailSheet({
               <p className="mb-2 text-sm font-medium">
                 Affaires liées ({linkedDeals.length})
               </p>
+              {prospect.converted_at && (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Prospect converti en affaire le{" "}
+                  {new Date(prospect.converted_at).toLocaleDateString("fr-FR", {
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                  })}
+                  .
+                </p>
+              )}
               {linkedDeals.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Aucune affaire liée.</p>
               ) : (

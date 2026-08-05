@@ -14,30 +14,33 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
-  const preferences = await getUserPreferences(supabase, workspace.id, user.id);
+  // `preferences` conditionne la vue par défaut et doit donc être connu avant
+  // de calculer `view`/`from`/`to`, mais le panneau Productivity (board+tasks)
+  // ne dépend de rien de ce qui suit : il part en parallèle du reste plutôt
+  // que d'attendre toute la chaîne calendrier (cf. audit SSR).
+  const [preferences, allCalendars, myPersonalCalendar, members, board] = await Promise.all([
+    getUserPreferences(supabase, workspace.id, user.id),
+    getCalendarsForWorkspace(supabase, workspace.id),
+    getMyPersonalCalendar(supabase, workspace.id, user.id),
+    getWorkspaceMembersFull(supabase, workspace.id),
+    getOrCreateBoard(supabase, workspace.id, user.id),
+  ]);
+
   const view = (params.view as CalendarViewMode) || (preferences?.default_view as CalendarViewMode) || "week";
   const anchorDate = params.date ? new Date(params.date) : new Date(todayIso());
   const { from, to, days } = computeRange(view, anchorDate);
 
-  const [allCalendars, myPersonalCalendar, members] = await Promise.all([
-    getCalendarsForWorkspace(supabase, workspace.id),
-    getMyPersonalCalendar(supabase, workspace.id, user.id),
-    getWorkspaceMembersFull(supabase, workspace.id),
+  const [calendarsWithAccess, tasks] = await Promise.all([
+    Promise.all(allCalendars.map(async (calendar) => ({ calendar, access: await getCalendarAccess(supabase, user.id, calendar) }))),
+    board ? getTasksForBoard(supabase, board.id) : Promise.resolve([]),
   ]);
-
-  const calendarsWithAccess = await Promise.all(
-    allCalendars.map(async (calendar) => ({ calendar, access: await getCalendarAccess(supabase, user.id, calendar) }))
-  );
   const visibleCalendars = calendarsWithAccess.filter((c) => c.access.canViewAvailability);
+  const scheduledTasks = tasks.filter((t) => (t.planned_date || t.due_date) && t.status !== "cancelled");
 
   const selectedParam = params.calendars ? params.calendars.split(",").filter(Boolean) : null;
   const selectedCalendarIds = selectedParam ?? visibleCalendars.map((c) => c.calendar.id);
 
   const occurrences = await getEventOccurrences(supabase, selectedCalendarIds, from.toISOString(), to.toISOString());
-
-  const board = await getOrCreateBoard(supabase, workspace.id, user.id);
-  const tasks = board ? await getTasksForBoard(supabase, board.id) : [];
-  const scheduledTasks = tasks.filter((t) => (t.planned_date || t.due_date) && t.status !== "cancelled");
 
   return (
     <CalendarShell
@@ -50,6 +53,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       currentUserId={user.id}
       members={members.map((m) => ({ id: m.user_id, name: m.profile?.full_name || m.profile?.email || "Membre", avatarUrl: m.profile?.avatar_url ?? null }))}
       myPersonalCalendarId={myPersonalCalendar?.id ?? null}
+      boardId={board?.id ?? null}
       scheduledTasks={scheduledTasks}
       snapMinutes={preferences?.time_grid_step_minutes ?? 15}
       workingHours={preferences?.working_hours_configuration ?? { days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00" }}

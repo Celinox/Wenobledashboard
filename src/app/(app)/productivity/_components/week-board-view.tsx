@@ -62,6 +62,11 @@ export function WeekBoardView({
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverDay, setDragOverDay] = useState<string | null>(null);
   const [pendingSourceConfirm, setPendingSourceConfirm] = useState<PendingSourceConfirm | null>(null);
+  // Sans ceci, la tâche déposée restait visuellement dans son ancienne
+  // colonne jusqu'à ce que `router.refresh()` ramène les nouvelles props —
+  // un "saut" perceptible plutôt qu'un déplacement immédiat (audit UX Ma
+  // semaine). `null` = pas de date ("Sans date"), sinon la date cible.
+  const [optimisticDate, setOptimisticDate] = useState<Map<string, string | null>>(new Map());
   const today = todayIso();
   const weekDays = weekDaysFromMonday(weekMonday);
 
@@ -91,13 +96,18 @@ export function WeekBoardView({
   const overdue = active.filter((t) => t.due_date && t.due_date < today);
   const overdueIds = new Set(overdue.map((t) => t.id));
 
+  function effectivePlannedDate(t: ProductivityTask): string | null {
+    return optimisticDate.has(t.id) ? optimisticDate.get(t.id)! : t.planned_date;
+  }
+
   const byDay = new Map<string, ProductivityTask[]>();
   for (const day of weekDays) byDay.set(day, []);
   const noDate: ProductivityTask[] = [];
   for (const t of active) {
     if (overdueIds.has(t.id)) continue;
-    if (t.planned_date && byDay.has(t.planned_date)) byDay.get(t.planned_date)!.push(t);
-    else if (!t.planned_date) noDate.push(t);
+    const plannedDate = effectivePlannedDate(t);
+    if (plannedDate && byDay.has(plannedDate)) byDay.get(plannedDate)!.push(t);
+    else if (!plannedDate) noDate.push(t);
   }
 
   const weekTaskIds = new Set([...weekDays.flatMap((d) => byDay.get(d) ?? []), ...noDate].map((t) => t.id));
@@ -109,21 +119,43 @@ export function WeekBoardView({
     router.push(`/productivity?week=${nextMonday}`);
   }
 
+  function persistTaskDate(taskId: string, plannedDate: string | null) {
+    // Placé avant tout `await` : la carte change de colonne immédiatement,
+    // la sauvegarde part ensuite en arrière-plan (cf. optimisticDate ci-dessus).
+    setOptimisticDate((prev) => new Map(prev).set(taskId, plannedDate));
+    const fd = new FormData();
+    fd.set("taskId", taskId);
+    fd.set("boardId", boardId);
+    if (plannedDate) fd.set("plannedDate", plannedDate);
+    moveTaskDate(fd).then((result) => {
+      if (result?.error) {
+        toast.error(result.error);
+        setOptimisticDate((prev) => {
+          const next = new Map(prev);
+          next.delete(taskId);
+          return next;
+        });
+        return;
+      }
+      router.refresh();
+      setTimeout(() => {
+        setOptimisticDate((prev) => {
+          const next = new Map(prev);
+          next.delete(taskId);
+          return next;
+        });
+      }, 600);
+    });
+  }
+
   function handleDrop(day: string) {
     setDragOverDay(null);
     if (!dragTaskId || !canEdit) return;
     const taskId = dragTaskId;
     setDragTaskId(null);
     const task = tasks.find((t) => t.id === taskId);
-    if (!task || task.planned_date === day) return;
-    const fd = new FormData();
-    fd.set("taskId", taskId);
-    fd.set("boardId", boardId);
-    fd.set("plannedDate", day);
-    moveTaskDate(fd).then((result) => {
-      if (result?.error) toast.error(result.error);
-      else router.refresh();
-    });
+    if (!task || effectivePlannedDate(task) === day) return;
+    persistTaskDate(taskId, day);
   }
 
   function renderTask(t: ProductivityTask) {
@@ -234,8 +266,14 @@ export function WeekBoardView({
                 <h3 className={`text-xs font-semibold uppercase tracking-wide ${isToday ? "text-accent-orange" : "text-muted-foreground"}`}>
                   {DAY_LABELS[i]} <span className="font-normal normal-case">{new Date(`${day}T00:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span>
                 </h3>
-                <div className="space-y-1.5">{dayTasks.map(renderTask)}</div>
-                {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={day} />}
+                <div className="space-y-1.5">
+                  {dayTasks.length === 0 ? (
+                    <p className="py-2 text-center text-xs text-muted-foreground">Aucune tâche</p>
+                  ) : (
+                    dayTasks.map(renderTask)
+                  )}
+                </div>
+                {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={day} categories={categories} />}
               </div>
             );
           })}
@@ -251,19 +289,13 @@ export function WeekBoardView({
               const taskId = dragTaskId;
               setDragTaskId(null);
               setDragOverDay(null);
-              const fd = new FormData();
-              fd.set("taskId", taskId);
-              fd.set("boardId", boardId);
-              moveTaskDate(fd).then((result) => {
-                if (result?.error) toast.error(result.error);
-                else router.refresh();
-              });
+              persistTaskDate(taskId, null);
             }}
             className={`space-y-1.5 rounded-lg border border-dashed border-border p-2 ${dragOverDay === "none" ? "ring-2 ring-accent-orange" : ""}`}
           >
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Sans date</h3>
             <div className="space-y-1.5">{noDate.map(renderTask)}</div>
-            {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={null} />}
+            {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={null} categories={categories} />}
           </div>
         </div>
       ) : (

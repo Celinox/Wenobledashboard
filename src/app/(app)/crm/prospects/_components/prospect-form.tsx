@@ -125,8 +125,10 @@ export function ProspectForm({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="prospect-owner">Responsable</Label>
-          <Select name="ownerId" defaultValue={defaultValues?.ownerId}>
+          <Label htmlFor="prospect-owner">
+            Responsable <span className="text-destructive">*</span>
+          </Label>
+          <Select name="ownerId" defaultValue={defaultValues?.ownerId} required>
             <SelectTrigger id="prospect-owner" className="w-full">
               <SelectValue placeholder="Choisir">
                 {(value: string | null) => {

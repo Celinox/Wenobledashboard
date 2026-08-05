@@ -58,11 +58,11 @@ export async function getPipelinesWithStages(supabase: SupabaseClient, workspace
 // Tant qu'une migration n'est pas appliquée, on retombe sur le palier précédent
 // avec des valeurs par défaut pour ne pas casser le CRM existant.
 const BASE_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const CRM_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, prospect:prospects(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const EXTENDED_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, prospect:prospects(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 
 export type DealWithRelations = {
   id: string;
@@ -201,6 +201,10 @@ const FULL_PROSPECT_COLUMNS =
   "id, first_name, last_name, company, email, phone, job_title, status, source, location, last_contacted_at, next_follow_up_at, note, created_at, owner_id, owner:profiles(id, full_name, email)";
 const EXTENDED_PROSPECT_COLUMNS =
   "id, first_name, last_name, company, email, phone, job_title, status, source, location, last_contacted_at, next_follow_up_at, note, created_at, owner_id, is_archived, owner:profiles(id, full_name, email)";
+// Colonnes ajoutées par la migration 0031 (companies + traçabilité de
+// conversion) — tentées en premier, avec repli en cascade sur EXTENDED si la
+// migration n'est pas encore appliquée en base.
+const WITH_COMPANY_PROSPECT_COLUMNS = `${EXTENDED_PROSPECT_COLUMNS}, company_id, converted_at, converted_deal_id`;
 
 export type ProspectRow = {
   id: string;
@@ -219,6 +223,9 @@ export type ProspectRow = {
   created_at: string;
   owner_id: string;
   is_archived: boolean;
+  company_id: string | null;
+  converted_at: string | null;
+  converted_deal_id: string | null;
   owner: { id: string; full_name: string | null; email: string | null } | null;
 };
 
@@ -230,6 +237,9 @@ function withProspectDefaults(row: Record<string, unknown>): ProspectRow {
     last_contacted_at: null,
     next_follow_up_at: null,
     is_archived: false,
+    company_id: null,
+    converted_at: null,
+    converted_deal_id: null,
     ...row,
   } as ProspectRow;
 }
@@ -238,6 +248,10 @@ async function selectProspects(
   supabase: SupabaseClient,
   build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string } | null }>
 ) {
+  const withCompany = await build(WITH_COMPANY_PROSPECT_COLUMNS);
+  if (!withCompany.error) return withCompany;
+  if (withCompany.error.code !== "42703") return withCompany;
+
   const extended = await build(EXTENDED_PROSPECT_COLUMNS);
   if (!extended.error) return extended;
   if (extended.error.code !== "42703") return extended;

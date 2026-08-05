@@ -56,7 +56,7 @@ export type SalesDeal = DealWithRelations & {
 };
 
 const SALES_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, prospect:prospects(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 
 function withSalesDealDefaults(row: Record<string, unknown>): SalesDeal {
   return {
@@ -89,7 +89,7 @@ export async function getSalesDealsByStageIds(
     ({ data, error } = await supabase
       .from("deals")
       .select(
-        "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)"
+        "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)"
       )
       .in("stage_id", stageIds)
       .order("position", { ascending: true }));

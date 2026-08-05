@@ -5,7 +5,7 @@ export type EventVisibility = "default" | "private";
 export type AttendeeStatus = "pending" | "accepted" | "declined" | "tentative";
 export type AttendeeRole = "organizer" | "required" | "optional";
 export type CalendarColor = "blue" | "green" | "purple" | "orange" | "yellow" | "red" | "pink" | "gray" | "turquoise";
-export type EventKind = "event" | "absence";
+export type EventKind = "event" | "absence" | "task";
 export type AbsenceType = "conge" | "absence" | "deplacement" | "indisponibilite" | "teletravail" | "autre";
 
 export const COLOR_LABELS: Record<CalendarColor, string> = {

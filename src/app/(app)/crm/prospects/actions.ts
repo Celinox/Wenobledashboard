@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { logActivity } from "@/lib/crm/activity";
+import { findOrCreateCompany } from "@/lib/crm/companies";
 
 const EXTENDED_PROSPECT_FIELDS = ["status", "source", "location"] as const;
 
@@ -36,9 +37,15 @@ export async function createProspect(formData: FormData) {
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
+  // Rattache automatiquement (ou crée) l'entreprise correspondant au texte
+  // libre saisi — une seule donnée commerciale plutôt que company.text isolé
+  // (audit CRM §1/§7). `null` si le texte est vide ou si la migration 0031
+  // n'est pas encore appliquée : ne doit jamais bloquer la création.
+  const companyId = fields.company ? await findOrCreateCompany(supabase, workspace.id, fields.company) : null;
+
   let { data, error } = await supabase
     .from("prospects")
-    .insert({ ...fields, workspace_id: workspace.id })
+    .insert({ ...fields, company_id: companyId, workspace_id: workspace.id })
     .select("id")
     .single();
 
@@ -80,9 +87,11 @@ export async function updateProspect(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .single();
 
+  const companyId = fields.company ? await findOrCreateCompany(supabase, workspace.id, fields.company) : null;
+
   let { error } = await supabase
     .from("prospects")
-    .update(fields)
+    .update({ ...fields, company_id: companyId })
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error?.code === "42703") {

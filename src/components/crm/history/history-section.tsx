@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -30,12 +30,17 @@ export function HistorySection({
   currentDealId,
   activities,
   nextAction,
+  reloadSignal,
 }: {
   prospectId: string;
   deals: { id: string; name: string }[];
   currentDealId?: string;
   activities: Activity[];
   nextAction?: { title: string; dueDate: string | null } | null;
+  // Incrémenté par le parent après une synchronisation Fireflies en
+  // arrière-plan qui a réellement changé quelque chose — recharge la
+  // timeline sans que l'utilisateur ait besoin de rouvrir la fiche.
+  reloadSignal?: number;
 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -45,9 +50,13 @@ export function HistorySection({
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<"prospect" | "deal">(currentDealId ? "deal" : "prospect");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const hasLoadedOnce = useRef(false);
 
   function load() {
-    setLoading(true);
+    // Un rechargement déclenché par `reloadSignal` (synchro Fireflies en
+    // arrière-plan) ne doit pas remplacer les données déjà visibles par un
+    // état de chargement — seul le tout premier chargement l'affiche.
+    if (!hasLoadedOnce.current) setLoading(true);
     setError(false);
     const supabase = createClient();
     Promise.all([
@@ -58,6 +67,7 @@ export function HistorySection({
         setEmails(e);
         setMeetings(m);
         setLoading(false);
+        hasLoadedOnce.current = true;
       })
       .catch(() => {
         setLoading(false);
@@ -66,9 +76,15 @@ export function HistorySection({
   }
 
   useEffect(() => {
+    hasLoadedOnce.current = false;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prospectId]);
+
+  useEffect(() => {
+    if (reloadSignal) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadSignal]);
 
   const scopedEmails = useMemo(
     () => (scope === "deal" && currentDealId ? emails.filter((e) => e.deal_id === currentDealId) : emails),
