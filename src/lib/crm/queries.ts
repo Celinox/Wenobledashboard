@@ -1,6 +1,29 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LossReason, DealPhaseFields } from "@/lib/crm/types";
 
+// Supabase/PostgREST plafonne chaque requête à 1000 lignes par défaut : au
+// delà (ex. 5597 prospects, 1293+ affaires après l'import Pipedrive), une
+// simple `.select()` tronque silencieusement le résultat sans erreur. Ce
+// helper boucle sur `.range()` par pages de 1000 jusqu'à épuisement pour les
+// listes CRM désormais assez grandes pour dépasser cette limite.
+const SUPABASE_PAGE_SIZE = 1000;
+
+async function fetchAllRows<T = unknown>(
+  build: (from: number, to: number) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await build(from, from + SUPABASE_PAGE_SIZE - 1);
+    if (error) throw error;
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < SUPABASE_PAGE_SIZE) break;
+    from += SUPABASE_PAGE_SIZE;
+  }
+  return rows;
+}
+
 export type PipelineWithStages = {
   id: string;
   name: string;
@@ -58,13 +81,13 @@ export async function getPipelinesWithStages(supabase: SupabaseClient, workspace
 // Tant qu'une migration n'est pas appliquée, on retombe sur le palier précédent
 // avec des valeurs par défaut pour ne pas casser le CRM existant.
 const BASE_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const CRM_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const EXTENDED_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const PHASE_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, current_phase, crm_pipeline_id, crm_stage_id, crm_status, crm_closed_at, crm_closed_by_user_id, crm_loss_reason, crm_loss_comment, crm_competitor, crm_reopen_at, crm_last_stage_id, sales_pipeline_id, sales_stage_id, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, won_at, lost_at, loss_reason, loss_comment, is_archived, revenue_type, recurring_amount, recurring_frequency, recurring_start_date, recurring_status, current_phase, crm_pipeline_id, crm_stage_id, crm_status, crm_closed_at, crm_closed_by_user_id, crm_loss_reason, crm_loss_comment, crm_competitor, crm_reopen_at, crm_last_stage_id, sales_pipeline_id, sales_stage_id, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 
 export type DealWithRelations = DealPhaseFields & {
   id: string;
@@ -90,7 +113,7 @@ export type DealWithRelations = DealPhaseFields & {
   recurring_frequency: "monthly" | "annual" | null;
   recurring_start_date: string | null;
   recurring_status: "active" | "inactive" | null;
-  prospect: { id: string; first_name: string; last_name: string; company: string | null } | null;
+  prospect: { id: string; first_name: string; last_name: string; company: string | null; phone: string | null } | null;
   owner: { id: string; full_name: string | null; email: string | null } | null;
 };
 
@@ -160,31 +183,34 @@ export async function getDealsByStageIds(
 ) {
   if (stageIds.length === 0) return [] as DealWithRelations[];
 
-  const { data, error } = await selectDeals(supabase, (columns) =>
-    supabase
-      .from("deals")
-      .select(columns)
-      .in("stage_id", stageIds)
-      .order("position", { ascending: true })
+  const data = await fetchAllRows<unknown>((from, to) =>
+    selectDeals(supabase, (columns) =>
+      supabase
+        .from("deals")
+        .select(columns)
+        .in("stage_id", stageIds)
+        // Beaucoup d'affaires importées partagent exactement la même `position`
+        // (attribuée en bloc pendant l'import) : sans second critère de tri
+        // strictement unique, `.range()` peut renvoyer une même ligne deux fois
+        // et en sauter une autre entre deux pages (l'ordre des égalités n'est
+        // pas garanti stable par Postgres d'un appel à l'autre).
+        .order("position", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+    )
   );
-
-  if (error) throw error;
-  return ((data ?? []) as unknown[]).map((row) =>
-    withDealDefaults(row as Record<string, unknown>)
-  );
+  return data.map((row) => withDealDefaults(row as Record<string, unknown>));
 }
 
 // Toutes les affaires, toutes pipelines confondues — utilisé pour les indicateurs
 // transverses (accueil, statistiques) qui doivent rester cohérents entre eux.
 export async function getAllDeals(supabase: SupabaseClient, workspaceId: string) {
-  const { data, error } = await selectDeals(supabase, (columns) =>
-    supabase.from("deals").select(columns).eq("workspace_id", workspaceId)
+  const data = await fetchAllRows<unknown>((from, to) =>
+    selectDeals(supabase, (columns) =>
+      supabase.from("deals").select(columns).eq("workspace_id", workspaceId).order("id", { ascending: true }).range(from, to)
+    )
   );
-
-  if (error) throw error;
-  return ((data ?? []) as unknown[]).map((row) =>
-    withDealDefaults(row as Record<string, unknown>)
-  );
+  return data.map((row) => withDealDefaults(row as Record<string, unknown>));
 }
 
 export async function getDealById(supabase: SupabaseClient, id: string, workspaceId: string) {
@@ -291,18 +317,22 @@ async function selectProspects(
 }
 
 export async function getProspects(supabase: SupabaseClient, workspaceId: string) {
-  const { data, error } = await selectProspects(supabase, (columns) =>
-    supabase
-      .from("prospects")
-      .select(columns)
-      .eq("workspace_id", workspaceId)
-      .order("created_at", { ascending: false })
+  const data = await fetchAllRows<unknown>((from, to) =>
+    selectProspects(supabase, (columns) =>
+      supabase
+        .from("prospects")
+        .select(columns)
+        .eq("workspace_id", workspaceId)
+        // Beaucoup de prospects importés partagent le même `created_at` à la
+        // seconde près : `id` en second critère garantit un ordre total unique
+        // pour que la pagination par `.range()` ne duplique/saute jamais une
+        // ligne (Postgres ne garantit pas d'ordre stable entre égalités).
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to)
+    )
   );
-
-  if (error) throw error;
-  return ((data ?? []) as unknown[]).map((row) =>
-    withProspectDefaults(row as Record<string, unknown>)
-  );
+  return data.map((row) => withProspectDefaults(row as Record<string, unknown>));
 }
 
 export async function getProspectById(supabase: SupabaseClient, id: string, workspaceId: string) {
@@ -315,13 +345,27 @@ export async function getProspectById(supabase: SupabaseClient, id: string, work
 }
 
 export async function getDealsSummary(supabase: SupabaseClient, workspaceId: string) {
-  const { data, error } = await supabase
+  const probe = await supabase
     .from("deals")
-    .select("id, name, prospect_id, status")
-    .eq("workspace_id", workspaceId);
+    .select("id, name, prospect_id, status, current_phase")
+    .eq("workspace_id", workspaceId)
+    .limit(1);
 
-  if (error) throw error;
-  return (data ?? []) as { id: string; name: string; prospect_id: string; status: string }[];
+  const hasPhaseColumn = probe.error?.code !== "42703";
+  const columns = hasPhaseColumn
+    ? "id, name, prospect_id, status, current_phase"
+    : "id, name, prospect_id, status";
+
+  const data = await fetchAllRows<{
+    id: string;
+    name: string;
+    prospect_id: string;
+    status: string;
+    current_phase?: "crm" | "sales" | "closed";
+  }>((from, to) =>
+    supabase.from("deals").select(columns).eq("workspace_id", workspaceId).order("id", { ascending: true }).range(from, to)
+  );
+  return data.map((d) => ({ ...d, current_phase: d.current_phase ?? ("crm" as const) }));
 }
 
 export async function getCurrentProfileId(supabase: SupabaseClient) {

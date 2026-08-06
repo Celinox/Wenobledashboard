@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Search, RotateCcw } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Search, RotateCcw, Maximize2, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,14 +14,23 @@ import { EmptyState } from "@/components/crm/empty-state";
 import { History as HistoryIcon } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getEmailsForProspect, getMeetingsForProspect } from "@/lib/crm/queries";
-import type { Activity, CommunicationEmail, CommunicationMeeting } from "@/lib/crm/types";
+import type {
+  Activity,
+  Comment,
+  CommunicationEmail,
+  CommunicationMeeting,
+  Note,
+} from "@/lib/crm/types";
 import { RelationshipSummary } from "./relationship-summary";
 import { TimelineItemEmail } from "./timeline-item-email";
 import { TimelineItemMeeting } from "./timeline-item-meeting";
 import { describeActivity, formatDateTime, initials } from "../activity-feed";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { getNotePreviewText } from "@/lib/crm/rich-text";
+import { NoteDialog } from "../note-dialog";
+import { deleteComment } from "@/lib/crm/server-actions/comments";
 
-type Filter = "all" | "email" | "fireflies" | "activity";
+type Filter = "all" | "email" | "fireflies" | "activity" | "note" | "comment";
 
 const PAGE_SIZE = 10;
 
@@ -29,20 +39,33 @@ export function HistorySection({
   deals,
   currentDealId,
   activities,
+  notes = [],
+  comments = [],
   nextAction,
   reloadSignal,
+  onEntityChanged,
 }: {
-  prospectId: string;
+  // Optionnel : une affaire sans prospect lié a quand même des notes,
+  // commentaires et activités — seuls les e-mails/réunions Fireflies (liés
+  // au prospect) sont alors indisponibles.
+  prospectId?: string;
   deals: { id: string; name: string }[];
   currentDealId?: string;
   activities: Activity[];
-  nextAction?: { title: string; dueDate: string | null } | null;
+  notes?: Note[];
+  comments?: Comment[];
+  nextAction?: { id: string; title: string; dueDate: string | null } | null;
   // Incrémenté par le parent après une synchronisation Fireflies en
   // arrière-plan qui a réellement changé quelque chose — recharge la
   // timeline sans que l'utilisateur ait besoin de rouvrir la fiche.
   reloadSignal?: number;
+  // Appelé après une mutation faite depuis la timeline (suppression d'un
+  // commentaire, édition d'une note dans la grande pop-up) pour que le
+  // parent resynchronise ses propres notes/commentaires/activités.
+  onEntityChanged?: () => void;
 }) {
-  const [loading, setLoading] = useState(true);
+  const router = useRouter();
+  const [loading, setLoading] = useState(!!prospectId);
   const [error, setError] = useState(false);
   const [emails, setEmails] = useState<CommunicationEmail[]>([]);
   const [meetings, setMeetings] = useState<CommunicationMeeting[]>([]);
@@ -50,9 +73,11 @@ export function HistorySection({
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<"prospect" | "deal">(currentDealId ? "deal" : "prospect");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [openNote, setOpenNote] = useState<Note | null>(null);
   const hasLoadedOnce = useRef(false);
 
   function load() {
+    if (!prospectId) return;
     // Un rechargement déclenché par `reloadSignal` (synchro Fireflies en
     // arrière-plan) ne doit pas remplacer les données déjà visibles par un
     // état de chargement — seul le tout premier chargement l'affiche.
@@ -120,7 +145,9 @@ export function HistorySection({
   type Entry =
     | { kind: "email"; date: string; thread: CommunicationEmail[] }
     | { kind: "meeting"; date: string; meeting: CommunicationMeeting }
-    | { kind: "activity"; date: string; activity: Activity };
+    | { kind: "activity"; date: string; activity: Activity }
+    | { kind: "note"; date: string; note: Note }
+    | { kind: "comment"; date: string; comment: Comment };
 
   const entries: Entry[] = useMemo(() => {
     const out: Entry[] = [];
@@ -158,16 +185,46 @@ export function HistorySection({
       }
     }
 
+    if (filter === "all" || filter === "note") {
+      for (const note of notes) {
+        if (matchesSearch([getNotePreviewText(note.content)])) {
+          out.push({ kind: "note", date: note.created_at, note });
+        }
+      }
+    }
+
+    if (filter === "all" || filter === "comment") {
+      for (const comment of comments) {
+        if (matchesSearch([comment.content])) {
+          out.push({ kind: "comment", date: comment.created_at, comment });
+        }
+      }
+    }
+
     return out.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [emailThreads, scopedMeetings, activities, filter, searchLower]);
+  }, [emailThreads, scopedMeetings, activities, notes, comments, filter, searchLower]);
 
   const visibleEntries = entries.slice(0, visibleCount);
 
+  function handleDeleteComment(id: string) {
+    const fd = new FormData();
+    fd.set("id", id);
+    deleteComment(fd).then(() => {
+      router.refresh();
+      onEntityChanged?.();
+    });
+  }
+
   return (
     <div className="space-y-4">
-      <RelationshipSummary emails={scopedEmails} meetings={scopedMeetings} nextAction={nextAction ?? null} />
+      <RelationshipSummary
+        emails={scopedEmails}
+        meetings={scopedMeetings}
+        nextAction={nextAction ?? null}
+        onNextActionCompleted={onEntityChanged}
+      />
 
-      {currentDealId && (
+      {currentDealId && prospectId && (
         <div className="flex items-center gap-1 rounded-md bg-surface-subtle p-1 text-sm">
           <button
             type="button"
@@ -190,9 +247,11 @@ export function HistorySection({
         <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
           <TabsList>
             <TabsTrigger value="all">Tout</TabsTrigger>
-            <TabsTrigger value="email">E-mails</TabsTrigger>
-            <TabsTrigger value="fireflies">Fireflies</TabsTrigger>
-            <TabsTrigger value="activity">Activité CRM</TabsTrigger>
+            {prospectId && <TabsTrigger value="email">E-mails</TabsTrigger>}
+            {prospectId && <TabsTrigger value="fireflies">Fireflies</TabsTrigger>}
+            <TabsTrigger value="activity">Activité</TabsTrigger>
+            <TabsTrigger value="note">Notes</TabsTrigger>
+            <TabsTrigger value="comment">Commentaires</TabsTrigger>
           </TabsList>
         </Tabs>
 
@@ -232,8 +291,8 @@ export function HistorySection({
         ) : (
           <EmptyState
             icon={HistoryIcon}
-            title="Aucun échange enregistré pour ce prospect."
-            description="Les e-mails et réunions apparaîtront ici après la connexion de vos outils."
+            title="Aucun élément pour l'instant."
+            description="Notes, activités, e-mails et réunions apparaîtront ici."
           />
         )
       ) : (
@@ -257,6 +316,67 @@ export function HistorySection({
                   deals={deals}
                   onAssociated={load}
                 />
+              );
+            }
+            if (entry.kind === "note") {
+              const authorName =
+                entry.note.author?.full_name || entry.note.author?.email || "Quelqu'un";
+              return (
+                <button
+                  key={`note-${entry.note.id}`}
+                  type="button"
+                  onClick={() => setOpenNote(entry.note)}
+                  className={`flex w-full items-start gap-2.5 rounded-md border px-3 py-2.5 text-left text-sm ${
+                    entry.note.pinned ? "border-accent-orange/40 bg-accent-orange/5" : "border-border"
+                  }`}
+                >
+                  <Avatar className="mt-0.5 size-6 shrink-0">
+                    <AvatarFallback className="bg-surface-subtle text-[10px] text-foreground">
+                      {initials(authorName)}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">{authorName}</span> a ajouté une
+                      note · {formatDateTime(entry.note.created_at)}
+                    </p>
+                    <p className="line-clamp-2 leading-relaxed">
+                      {getNotePreviewText(entry.note.content)}
+                    </p>
+                  </div>
+                  <Maximize2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                </button>
+              );
+            }
+            if (entry.kind === "comment") {
+              const authorName =
+                entry.comment.author?.full_name || entry.comment.author?.email || "Quelqu'un";
+              return (
+                <div
+                  key={`comment-${entry.comment.id}`}
+                  className="flex items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm"
+                >
+                  <Avatar className="mt-0.5 size-6 shrink-0">
+                    <AvatarFallback className="bg-accent-purple text-[10px] text-white">
+                      {initials(authorName)}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">{authorName}</span> a commenté ·{" "}
+                      {formatDateTime(entry.comment.created_at)}
+                    </p>
+                    <p className="leading-relaxed whitespace-pre-wrap">{entry.comment.content}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteComment(entry.comment.id)}
+                    className="mt-0.5 shrink-0 text-muted-foreground hover:text-destructive"
+                    title="Supprimer"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
               );
             }
             const actorName =
@@ -295,6 +415,13 @@ export function HistorySection({
           )}
         </div>
       )}
+
+      <NoteDialog
+        note={openNote}
+        open={openNote !== null}
+        onOpenChange={(open) => !open && setOpenNote(null)}
+        onChanged={onEntityChanged}
+      />
     </div>
   );
 }

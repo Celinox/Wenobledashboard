@@ -61,12 +61,16 @@ export function CommentsPanel({
   comments,
   profiles,
   onChanged,
+  showList = true,
 }: {
   entityType: EntityType;
   entityId: string;
   comments: Comment[];
   profiles: ProfileRow[];
   onChanged?: () => void;
+  // Quand la liste des commentaires est déjà affichée ailleurs (timeline
+  // unifiée de la fiche Affaire), ce panneau ne sert plus que de composeur.
+  showList?: boolean;
 }) {
   const [content, setContent] = useState("");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
@@ -148,7 +152,7 @@ export function CommentsPanel({
         </div>
       </div>
 
-      {comments.length === 0 ? (
+      {!showList ? null : comments.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucun commentaire pour l'instant.</p>
       ) : (
         <ul className="space-y-3">

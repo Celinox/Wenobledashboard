@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
 import type { LossReason } from "@/lib/crm/types";
 
@@ -28,6 +29,8 @@ export async function transferDealToSales(dealId: string): Promise<TransferResul
   if (!dealId) return { error: "Affaire invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
 
   const { data, error } = await supabase.rpc("transfer_deal_to_sales", {
     p_deal_id: dealId,
@@ -94,6 +97,8 @@ export async function markCrmDealLost(params: MarkCrmLostParams) {
   }
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
 
   const { data: deal, error: dealError } = await supabase
     .from("deals")
@@ -153,6 +158,8 @@ export async function reopenCrmDeal(params: ReopenCrmDealParams) {
   if (!dealId || !pipelineId || !stageId) return { error: "Requête invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
 
   const { data: stage } = await supabase
     .from("pipeline_stages")
@@ -247,21 +254,26 @@ export type CrmHistoryDeal = {
 const HISTORY_COLUMNS =
   "id, name, amount, currency, source, crm_status, crm_closed_at, crm_loss_reason, crm_loss_comment, crm_competitor, crm_last_stage_id, created_at, sales_pipeline_id, owner:profiles!deals_owner_id_fkey(id, full_name, email), prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), crm_last_stage:pipeline_stages!deals_crm_last_stage_id_fkey(id, name)";
 
-// Affaires ayant quitté le pipeline CRM actif (§1/§7) : perdues, ou
-// gagnées puis transférées vers Vente. Une affaire rouverte redevient
-// crm_status="open" et disparaît naturellement de cette vue.
+// Affaires perdues dans le CRM avant tout passage en Vente — jamais les
+// affaires transférées avec succès (elles vivent dans le Pipeline Vente actif
+// puis dans l'Historique Vente, jamais ici : un transfert CRM -> Vente n'est
+// pas une clôture CRM). Une affaire rouverte redevient crm_status="open" et
+// disparaît naturellement de cette vue.
 export async function getCrmHistoryDeals(
   supabase: SupabaseClient,
   workspaceId: string
 ): Promise<CrmHistoryDeal[]> {
   // Inclut aussi les affaires rouvertes (crm_status revenu à "open" mais
   // crm_loss_reason encore renseigné, jamais effacé par reopenCrmDeal) pour
-  // que le filtre "Rouvertes" ait des résultats (§7/§10).
+  // que le filtre "Rouvertes" ait des résultats (§7/§10). Volontairement PAS
+  // de `current_phase.neq.crm` ici : ce critère incluait aussi les affaires
+  // transférées vers Vente (current_phase="sales"), qui n'ont rien à faire
+  // dans l'Historique CRM.
   const { data, error } = await supabase
     .from("deals")
     .select(HISTORY_COLUMNS)
     .eq("workspace_id", workspaceId)
-    .or("crm_status.eq.lost,current_phase.neq.crm,crm_loss_reason.not.is.null")
+    .or("crm_status.eq.lost,crm_loss_reason.not.is.null")
     .order("crm_closed_at", { ascending: false, nullsFirst: false });
 
   if (error) {

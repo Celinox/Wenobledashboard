@@ -18,9 +18,9 @@ import { KanbanBoard } from "./_components/kanban-board";
 export default async function AffairesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ pipeline?: string }>;
+  searchParams: Promise<{ pipeline?: string; deal?: string }>;
 }) {
-  const { pipeline: pipelineParam } = await searchParams;
+  const { pipeline: pipelineParam, deal: openDealId } = await searchParams;
   const { supabase, workspace } = await requireActiveWorkspace();
   const allPipelines = await getPipelinesWithStages(supabase, workspace.id);
   const pipelines = allPipelines.filter((p) => !p.is_locked);
@@ -38,8 +38,27 @@ export default async function AffairesPage({
     );
   }
 
+  // Navigation directe depuis une fiche prospect ("Ouvrir l'affaire") : on
+  // ignore le pipeline choisi dans l'URL et on bascule sur celui qui
+  // contient réellement l'affaire demandée, sinon le lien n'ouvrirait rien.
+  let resolvedPipelineParam = pipelineParam;
+  if (openDealId) {
+    const { data: dealRow } = await supabase
+      .from("deals")
+      .select("stage_id")
+      .eq("id", openDealId)
+      .eq("workspace_id", workspace.id)
+      .maybeSingle();
+    if (dealRow) {
+      const owningPipeline = pipelines.find((p) =>
+        p.pipeline_stages.some((s) => s.id === dealRow.stage_id)
+      );
+      if (owningPipeline) resolvedPipelineParam = owningPipeline.id;
+    }
+  }
+
   const activePipeline =
-    pipelines.find((p) => p.id === pipelineParam) ?? pipelines[0];
+    pipelines.find((p) => p.id === resolvedPipelineParam) ?? pipelines[0];
   const stages = [...activePipeline.pipeline_stages].sort(
     (a, b) => a.position - b.position
   );
@@ -50,10 +69,13 @@ export default async function AffairesPage({
     getProspects(supabase, workspace.id),
     getCurrentProfileId(supabase),
   ]);
-  // Les affaires perdues dans le CRM (crm_status="lost") ne restent jamais
+  // Les affaires clôturées (perdues, ou gagnées hors transfert Vente —
+  // ex. import Pipedrive avec current_phase="closed") ne restent jamais
   // affichées dans le pipeline actif — elles vivent désormais uniquement
   // dans l'onglet Historique (§1/§9 du parcours de clôture).
-  const deals = dealsRaw.filter((d) => d.crm_status !== "lost");
+  const deals = dealsRaw.filter(
+    (d) => d.crm_status !== "lost" && d.crm_status !== "won" && d.crm_status !== "transferred"
+  );
 
   const tasks = await getTasksByDealIds(supabase, deals.map((d) => d.id));
   const tasksByDeal = groupTasksByDeal(tasks);
@@ -91,6 +113,7 @@ export default async function AffairesPage({
             profiles={profiles}
             currentProfileId={currentProfileId}
             nextTaskByDeal={nextTaskByDeal}
+            openDealId={openDealId ?? null}
           />
         )}
       </div>

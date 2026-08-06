@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
 
 function revalidateAll() {
@@ -84,6 +85,8 @@ export async function createTask(formData: FormData) {
   }
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "task.create");
+  if (denied) return { error: denied };
   if (!(await linkedEntitiesBelongToWorkspace(supabase, fields.deal_id, fields.prospect_id, workspace.id))) {
     return { error: "Affaire ou prospect introuvable." };
   }
@@ -112,6 +115,8 @@ export async function updateTask(formData: FormData) {
   }
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "task.update");
+  if (denied) return { error: denied };
   if (!(await linkedEntitiesBelongToWorkspace(supabase, fields.deal_id, fields.prospect_id, workspace.id))) {
     return { error: "Affaire ou prospect introuvable." };
   }
@@ -136,6 +141,8 @@ export async function completeTask(formData: FormData) {
   if (!id) return { error: "Tâche invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "task.status.update");
+  if (denied) return { error: denied };
 
   const { data: task, error } = await supabase
     .from("tasks")
@@ -160,6 +167,8 @@ export async function cancelTask(formData: FormData) {
   if (!id) return { error: "Tâche invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "task.status.update");
+  if (denied) return { error: denied };
 
   const { data: task, error } = await supabase
     .from("tasks")
@@ -184,7 +193,10 @@ export async function rescheduleTask(formData: FormData) {
   const dueDate = String(formData.get("dueDate") ?? "");
   if (!id || !dueDate) return { error: "Date invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "task.update");
+  if (denied) return { error: denied };
+
   const { error } = await supabase
     .from("tasks")
     .update({ due_date: dueDate })
@@ -200,7 +212,10 @@ export async function deleteTask(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return { error: "Tâche invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "task.delete");
+  if (denied) return { error: denied };
+
   const { error } = await supabase
     .from("tasks")
     .delete()

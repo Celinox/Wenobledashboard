@@ -29,6 +29,9 @@ export function KanbanColumn({
   currentProfileId,
   onDealClick,
   nextTaskByDeal,
+  selectionMode,
+  isSelected,
+  onToggleSelect,
 }: {
   stageId: string;
   stageName: string;
@@ -40,6 +43,9 @@ export function KanbanColumn({
   currentProfileId: string | null;
   onDealClick: (deal: DealWithRelations) => void;
   nextTaskByDeal?: Record<string, NextTaskInfo>;
+  selectionMode?: boolean;
+  isSelected?: (id: string) => boolean;
+  onToggleSelect?: (id: string) => void;
 }) {
   const { setNodeRef } = useDroppable({ id: stageId });
 
@@ -69,6 +75,9 @@ export function KanbanColumn({
                 deal={deal}
                 onClick={() => onDealClick(deal)}
                 nextTask={nextTaskByDeal?.[deal.id]}
+                selectionMode={selectionMode}
+                selected={isSelected?.(deal.id)}
+                onToggleSelect={() => onToggleSelect?.(deal.id)}
               />
             ))
           )}

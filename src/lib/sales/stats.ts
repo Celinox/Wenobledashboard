@@ -168,7 +168,7 @@ export function computeSalesStats(
   function countReachedAndWon(stageName: string) {
     let count = 0;
     for (const deal of deals) {
-      if (deal.status === "won" && reachedStages.get(deal.id)?.has(stageName)) count++;
+      if (deal.sales_status === "won" && reachedStages.get(deal.id)?.has(stageName)) count++;
     }
     return count;
   }
@@ -180,8 +180,10 @@ export function computeSalesStats(
   const r2Count = countReached("R2");
   const r3Count = countReached("R3");
 
-  const wonDeals = deals.filter((d) => d.status === "won");
-  const lostDeals = deals.filter((d) => d.status === "lost");
+  // sales_status est la seule source de vérité pour gagné/perdu côté Vente
+  // (cf. queries.ts) — jamais le champ legacy deal.status.
+  const wonDeals = deals.filter((d) => d.sales_status === "won");
+  const lostDeals = deals.filter((d) => d.sales_status === "lost");
 
   // Le CA signé n'inclut que le revenu ponctuel — jamais mélangé au récurrent,
   // même règle que sur l'accueil (signedOneShotRevenueForYear).
@@ -240,8 +242,8 @@ export function computeSalesStats(
       const sourceR1 = sourceDeals.filter((d) => reachedStages.get(d.id)?.has("R1")).length;
       const sourceR2 = sourceDeals.filter((d) => reachedStages.get(d.id)?.has("R2")).length;
       const sourceR3 = sourceDeals.filter((d) => reachedStages.get(d.id)?.has("R3")).length;
-      const sourceWon = sourceDeals.filter((d) => d.status === "won");
-      const sourceLost = sourceDeals.filter((d) => d.status === "lost");
+      const sourceWon = sourceDeals.filter((d) => d.sales_status === "won");
+      const sourceLost = sourceDeals.filter((d) => d.sales_status === "lost");
       const sourceOpen = sourceDeals.filter((d) => d.status === "open" && !d.is_archived).length;
       const sourceWonOneShot = sourceWon.filter((d) => isOneShotRevenue(d));
       const sourceMontantSigne = sourceWonOneShot.reduce((sum, d) => sum + (d.amount ?? 0), 0);

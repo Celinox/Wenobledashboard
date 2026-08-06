@@ -1,3 +1,9 @@
+"use client";
+
+import { useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { completeTask } from "@/lib/crm/server-actions/tasks";
 import type { CommunicationEmail, CommunicationMeeting } from "@/lib/crm/types";
 
 function timeAgo(iso: string) {
@@ -12,11 +18,26 @@ export function RelationshipSummary({
   emails,
   meetings,
   nextAction,
+  onNextActionCompleted,
 }: {
   emails: CommunicationEmail[];
   meetings: CommunicationMeeting[];
-  nextAction: { title: string; dueDate: string | null } | null;
+  nextAction: { id: string; title: string; dueDate: string | null } | null;
+  onNextActionCompleted?: () => void;
 }) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
+  function handleComplete() {
+    if (!nextAction) return;
+    const fd = new FormData();
+    fd.set("id", nextAction.id);
+    startTransition(async () => {
+      await completeTask(fd);
+      router.refresh();
+      onNextActionCompleted?.();
+    });
+  }
   const lastReceived = emails.find((e) => e.direction === "inbound");
   const lastSent = emails.find((e) => e.direction === "outbound");
   const lastMeeting = meetings[0];
@@ -26,8 +47,6 @@ export function RelationshipSummary({
     ...meetings.map((m) => ({ label: "réunion Fireflies", date: m.meeting_date })),
   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   const lastInteraction = allDates[0];
-
-  if (emails.length === 0 && meetings.length === 0 && !nextAction) return null;
 
   const items: { label: string; value: string }[] = [];
 
@@ -46,25 +65,50 @@ export function RelationshipSummary({
   if (lastMeeting) {
     items.push({ label: "Dernière réunion", value: timeAgo(lastMeeting.meeting_date) });
   }
-  if (nextAction) {
-    items.push({
-      label: "Prochaine action",
-      value: nextAction.dueDate
-        ? `${nextAction.title} (${new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" }).format(new Date(nextAction.dueDate))})`
-        : nextAction.title,
-    });
-  }
 
   return (
-    <div className="grid grid-cols-2 gap-2 rounded-md bg-surface-subtle p-3 sm:grid-cols-3">
-      {items.slice(0, 5).map((item) => (
-        <div key={item.label}>
+    <div className="space-y-2">
+      {/* Zone "prochaine action" (§17) : toujours visible, y compris quand
+          il n'y en a pas — une affaire active sans relance planifiée doit
+          être clairement signalée, pas silencieusement absente. */}
+      <div
+        className={`flex items-center justify-between gap-2 rounded-md p-3 ${
+          nextAction ? "bg-accent-orange/10" : "bg-surface-subtle"
+        }`}
+      >
+        <div>
           <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            {item.label}
+            Prochaine action
           </p>
-          <p className="text-sm font-medium">{item.value}</p>
+          {nextAction ? (
+            <p className="text-sm font-medium">
+              {nextAction.title}
+              {nextAction.dueDate &&
+                ` · ${new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" }).format(new Date(nextAction.dueDate))}`}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">Aucune relance planifiée</p>
+          )}
         </div>
-      ))}
+        {nextAction && (
+          <Button size="sm" variant="outline" onClick={handleComplete} disabled={isPending}>
+            Terminer
+          </Button>
+        )}
+      </div>
+
+      {items.length > 0 && (
+        <div className="grid grid-cols-2 gap-2 rounded-md bg-surface-subtle p-3 sm:grid-cols-3">
+          {items.slice(0, 5).map((item) => (
+            <div key={item.label}>
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                {item.label}
+              </p>
+              <p className="text-sm font-medium">{item.value}</p>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

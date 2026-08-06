@@ -9,10 +9,16 @@ export function SortableDealCard({
   deal,
   onClick,
   nextTask,
+  selectionMode,
+  selected,
+  onToggleSelect,
 }: {
   deal: DealWithRelations;
   onClick: () => void;
   nextTask?: NextTaskInfo | null;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: deal.id });
@@ -28,7 +34,14 @@ export function SortableDealCard({
       {...attributes}
       {...listeners}
     >
-      <DealCard deal={deal} onClick={onClick} nextTask={nextTask} />
+      <DealCard
+        deal={deal}
+        onClick={onClick}
+        nextTask={nextTask}
+        selectionMode={selectionMode}
+        selected={selected}
+        onToggleSelect={onToggleSelect}
+      />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ExternalLink, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,12 +17,15 @@ import { LOSS_REASON_LABELS } from "@/lib/crm/types";
 import type { CrmHistoryDeal } from "@/lib/crm/deal-lifecycle";
 import { ReopenCrmDealDialog } from "@/components/crm/reopen-crm-deal-dialog";
 
-type Filter = "all" | "lost" | "won" | "reopened";
+// L'Historique CRM ne contient jamais d'affaire "gagnée" : un R1 posé
+// transfère l'affaire vers Vente (elle vit dans le Pipeline Vente puis dans
+// l'Historique Vente), ce n'est jamais une clôture CRM. Seules deux issues
+// existent ici : perdue, ou rouverte après une perte.
+type Filter = "all" | "lost" | "reopened";
 
 function dealCategory(deal: CrmHistoryDeal): Exclude<Filter, "all"> {
   if (deal.crm_status === "open" && deal.crm_loss_reason) return "reopened";
-  if (deal.crm_status === "lost") return "lost";
-  return "won";
+  return "lost";
 }
 
 function formatDate(date: string | null) {
@@ -47,7 +50,6 @@ function formatDuration(from: string, to: string | null) {
 const FILTER_LABELS: Record<Filter, string> = {
   all: "Toutes",
   lost: "Perdues",
-  won: "Gagnées",
   reopened: "Rouvertes",
 };
 
@@ -116,7 +118,6 @@ export function CrmHistoryTable({ deals }: { deals: CrmHistoryDeal[] }) {
                   </TableCell>
                   <TableCell>
                     {category === "lost" && <Badge variant="destructive">Perdue</Badge>}
-                    {category === "won" && <Badge>Transférée vers Vente</Badge>}
                     {category === "reopened" && <Badge variant="secondary">Rouverte</Badge>}
                   </TableCell>
                   <TableCell>
@@ -131,16 +132,6 @@ export function CrmHistoryTable({ deals }: { deals: CrmHistoryDeal[] }) {
                   <TableCell>{formatDuration(deal.created_at, deal.crm_closed_at)}</TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1">
-                      {category === "won" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => router.push("/ventes")}
-                          title="Ouvrir dans Vente"
-                        >
-                          <ExternalLink className="size-3.5" />
-                        </Button>
-                      )}
                       {category === "lost" && (
                         <Button
                           size="sm"

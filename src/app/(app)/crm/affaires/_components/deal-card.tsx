@@ -1,8 +1,9 @@
 "use client";
 
-import { Clock } from "lucide-react";
+import { Clock, Phone } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import type { DealWithRelations } from "@/lib/crm/queries";
 
 export type NextTaskInfo = { title: string; due_date: string | null };
@@ -37,11 +38,11 @@ function initials(name: string) {
     .join("");
 }
 
-function formatAmount(amount: number | null) {
+function formatAmount(amount: number | null, currency: string | null | undefined) {
   if (amount == null) return null;
   return new Intl.NumberFormat("fr-FR", {
     style: "currency",
-    currency: "EUR",
+    currency: currency ?? "EUR",
     maximumFractionDigits: 0,
   }).format(amount);
 }
@@ -50,36 +51,72 @@ export function DealCard({
   deal,
   onClick,
   nextTask,
+  selectionMode,
+  selected,
+  onToggleSelect,
 }: {
   deal: DealWithRelations;
   onClick: () => void;
   nextTask?: NextTaskInfo | null;
+  // Sélection multiple (§29) : affiche une case à cocher au lieu de
+  // l'avatar responsable quand au moins une carte du board est sélectionnée.
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   const ownerName = deal.owner?.full_name || deal.owner?.email || "?";
-  const amount = formatAmount(deal.amount);
+  const amount = formatAmount(deal.amount, deal.currency);
   const overdue = isOverdue(nextTask);
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
-      className={`w-full space-y-2 rounded-md border border-border bg-background p-3 text-left shadow-sm transition-shadow hover:shadow-md ${
-        deal.is_archived ? "opacity-60" : ""
-      }`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      className={`w-full cursor-pointer space-y-2 rounded-md border bg-background p-3 text-left shadow-sm transition-shadow hover:shadow-md ${
+        selected ? "border-accent-orange ring-1 ring-accent-orange" : "border-border"
+      } ${deal.is_archived ? "opacity-60" : ""}`}
     >
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm font-medium">{deal.name}</p>
-        <Avatar className="size-6 shrink-0">
-          <AvatarFallback className="bg-accent-orange text-[10px] text-white">
-            {initials(ownerName)}
-          </AvatarFallback>
-        </Avatar>
+        {selectionMode ? (
+          <span
+            className="mt-0.5 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <Checkbox
+              checked={selected}
+              onCheckedChange={() => onToggleSelect?.()}
+              aria-label={`Sélectionner ${deal.name}`}
+            />
+          </span>
+        ) : (
+          <Avatar className="size-6 shrink-0">
+            <AvatarFallback className="bg-accent-orange text-[10px] text-white">
+              {initials(ownerName)}
+            </AvatarFallback>
+          </Avatar>
+        )}
       </div>
 
       {deal.prospect && (
         <p className="text-xs text-muted-foreground">
           {deal.prospect.first_name} {deal.prospect.last_name}
           {deal.prospect.company ? ` · ${deal.prospect.company}` : ""}
+        </p>
+      )}
+
+      {deal.prospect?.phone && (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Phone className="size-3" />
+          {deal.prospect.phone}
         </p>
       )}
 
@@ -105,6 +142,6 @@ export function DealCard({
           </Badge>
         </div>
       </div>
-    </button>
+    </div>
   );
 }

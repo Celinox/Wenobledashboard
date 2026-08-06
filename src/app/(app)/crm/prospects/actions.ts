@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
 import { findOrCreateCompany } from "@/lib/crm/companies";
 
@@ -239,4 +240,74 @@ export async function deleteProspect(formData: FormData) {
 
   revalidatePath("/crm/prospects");
   return { success: true };
+}
+
+// ---------- Actions groupées (§29) — sélection multiple sur la liste ----------
+
+export async function bulkUpdateProspectsOwner(ids: string[], ownerId: string) {
+  if (ids.length === 0 || !ownerId) return { error: "Sélection invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "prospect.update");
+  if (denied) return { error: denied };
+
+  const { error } = await supabase
+    .from("prospects")
+    .update({ owner_id: ownerId })
+    .in("id", ids)
+    .eq("workspace_id", workspace.id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/crm/prospects");
+  return { success: true, updated: ids.length };
+}
+
+export async function bulkArchiveProspects(ids: string[], archived: boolean) {
+  if (ids.length === 0) return { error: "Sélection invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "prospect.update");
+  if (denied) return { error: denied };
+
+  const { error } = await supabase
+    .from("prospects")
+    .update({ is_archived: archived })
+    .in("id", ids)
+    .eq("workspace_id", workspace.id);
+  if (error) {
+    if (error.code === "42703") {
+      return { error: "L'archivage nécessite la migration de base de données 0006, pas encore appliquée." };
+    }
+    return { error: error.message };
+  }
+
+  revalidatePath("/crm/prospects");
+  return { success: true, updated: ids.length };
+}
+
+// Une suppression groupée peut échouer partiellement (prospects avec
+// affaires liées, FK ON DELETE RESTRICT) — on supprime un par un pour
+// pouvoir rapporter précisément ce qui a été fait plutôt que de tout
+// annuler sur le premier échec.
+export async function bulkDeleteProspects(ids: string[]) {
+  if (ids.length === 0) return { error: "Sélection invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "prospect.delete");
+  if (denied) return { error: denied };
+
+  let deleted = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    const { error } = await supabase
+      .from("prospects")
+      .delete()
+      .eq("id", id)
+      .eq("workspace_id", workspace.id);
+    if (error) skipped++;
+    else deleted++;
+  }
+
+  revalidatePath("/crm/prospects");
+  return { success: true, deleted, skipped };
 }

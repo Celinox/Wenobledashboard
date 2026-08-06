@@ -25,9 +25,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { createClient } from "@/lib/supabase/client";
 import type { DealWithRelations, ProfileRow } from "@/lib/crm/queries";
-import type { Activity, Note, Comment, Task, DealStageTransition } from "@/lib/crm/types";
+import type { Activity, Note, Comment, Task } from "@/lib/crm/types";
 import { LOSS_REASON_LABELS } from "@/lib/crm/types";
-import { getTransitionsForDeal } from "@/lib/sales/queries";
 import { updateDeal, deleteDeal, archiveDeal, duplicateDeal } from "../actions";
 import { transferDealToSales } from "@/lib/crm/deal-lifecycle";
 import { DealForm } from "./deal-form";
@@ -40,7 +39,10 @@ import { EntityActionsMenu } from "@/components/crm/entity-actions-menu";
 import { HistorySection } from "@/components/crm/history/history-section";
 import { MarkCrmLostDialog } from "@/components/crm/mark-crm-lost-dialog";
 import { ReopenCrmDealDialog } from "@/components/crm/reopen-crm-deal-dialog";
+import { MarkSalesWonDialog } from "@/components/crm/mark-sales-won-dialog";
+import { MarkSalesLostDialog } from "@/components/crm/mark-sales-lost-dialog";
 import { getDealsSummaryForProspect } from "@/lib/crm/queries";
+import { getNotePreviewText } from "@/lib/crm/rich-text";
 
 type ProspectOption = {
   id: string;
@@ -55,21 +57,6 @@ const statusLabel: Record<string, string> = {
   won: "Gagnée",
   lost: "Perdue",
 };
-
-const STAGE_ACCENT: Record<string, string> = {
-  Gagné: "text-emerald-700",
-  Perdu: "text-accent-orange",
-};
-
-function formatDateTime(date: string) {
-  return new Intl.DateTimeFormat("fr-FR", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(date));
-}
 
 export function DealDetailSheet({
   deal,
@@ -96,12 +83,13 @@ export function DealDetailSheet({
   const [notes, setNotes] = useState<Note[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [transitions, setTransitions] = useState<DealStageTransition[]>([]);
   const [prospectDeals, setProspectDeals] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [confirmWinOpen, setConfirmWinOpen] = useState(false);
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
   const [reopenDialogOpen, setReopenDialogOpen] = useState(false);
+  const [salesWonOpen, setSalesWonOpen] = useState(false);
+  const [salesLostOpen, setSalesLostOpen] = useState(false);
   const [transferring, setTransferring] = useState(false);
 
   const refetch = useCallback(
@@ -137,13 +125,11 @@ export function DealDetailSheet({
           )
           .eq("deal_id", deal.id)
           .order("due_date", { ascending: true, nullsFirst: false }),
-        getTransitionsForDeal(supabase, deal.id),
-      ]).then(([activitiesRes, notesRes, commentsRes, tasksRes, transitionsRes]) => {
+      ]).then(([activitiesRes, notesRes, commentsRes, tasksRes]) => {
         setActivities((activitiesRes.data as unknown as Activity[]) ?? []);
         setNotes((notesRes.data as unknown as Note[]) ?? []);
         setComments((commentsRes.data as unknown as Comment[]) ?? []);
         setTasks((tasksRes.data as unknown as Task[]) ?? []);
-        setTransitions(transitionsRes);
         setLoading(false);
       });
     },
@@ -214,7 +200,7 @@ export function DealDetailSheet({
       router.refresh();
       return;
     }
-    toast.success("Affaire gagnée dans le CRM. Elle a été transférée dans Vente, étape R1.", {
+    toast.success("Affaire transférée dans Vente, étape R1.", {
       action: { label: "Ouvrir dans Vente", onClick: () => router.push("/ventes") },
     });
     router.refresh();
@@ -225,6 +211,9 @@ export function DealDetailSheet({
   // (Gagné/Perdu) via le Kanban ou le transfert — jamais par ce raccourci, pour ne
   // pas contourner la confirmation statistique et le motif de perte obligatoires.
   const isInLockedStage = stages.find((s) => s.id === deal.stage_id)?.is_locked ?? false;
+  const salesWonStageId = stages.find((s) => s.is_locked && s.name === "Gagné")?.id ?? null;
+  const salesLostStageId = stages.find((s) => s.is_locked && s.name === "Perdu")?.id ?? null;
+  const isOpenSalesDeal = deal.current_phase === "sales" && deal.sales_status === "open";
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -269,13 +258,16 @@ export function DealDetailSheet({
                   </Button>
                 </div>
               )}
+              {/* Une affaire transférée dans Vente est active dans le cycle
+                  commercial, pas clôturée : jamais de vocabulaire "gagnée"
+                  ni d'encart de fin ici. */}
               {deal.current_phase === "sales" && (
-                <div className="mt-2 rounded-md bg-emerald-600/10 p-2 text-sm">
-                  <p className="font-medium">Affaire clôturée — Gagnée (transférée vers Vente)</p>
+                <div className="mt-2 rounded-md bg-accent-purple/10 p-2 text-sm">
+                  <p className="font-medium">Affaire transférée dans Vente</p>
                   <Button
                     variant="link"
                     size="sm"
-                    className="h-auto px-0 text-emerald-700"
+                    className="h-auto px-0 text-accent-purple"
                     onClick={() => router.push("/ventes")}
                   >
                     Ouvrir dans Vente
@@ -286,7 +278,7 @@ export function DealDetailSheet({
             <div className="flex shrink-0 items-center gap-1">
               {deal.crm_status === "open" && deal.current_phase === "crm" && !isInLockedStage && (
                 <>
-                  <Button variant="ghost" size="icon" title="Marquer comme gagnée" onClick={() => setConfirmWinOpen(true)} disabled={transferring}>
+                  <Button variant="ghost" size="icon" title="Transférer vers Vente (R1 posé)" onClick={() => setConfirmWinOpen(true)} disabled={transferring}>
                     <CheckCircle2 className="size-4 text-emerald-600" />
                   </Button>
                   <Button variant="ghost" size="icon" title="Marquer comme perdue" onClick={() => setLostDialogOpen(true)}>
@@ -294,9 +286,28 @@ export function DealDetailSheet({
                   </Button>
                 </>
               )}
+              {isOpenSalesDeal && (
+                <>
+                  <Button variant="ghost" size="icon" title="Marquer comme gagnée" onClick={() => setSalesWonOpen(true)}>
+                    <CheckCircle2 className="size-4 text-emerald-600" />
+                  </Button>
+                  <Button variant="ghost" size="icon" title="Marquer comme perdue" onClick={() => setSalesLostOpen(true)}>
+                    <XCircle className="size-4 text-muted-foreground" />
+                  </Button>
+                </>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 pt-2">
+            {deal.prospect && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => router.push(`/crm/prospects?prospect=${deal.prospect!.id}`)}
+              >
+                Ouvrir le prospect
+              </Button>
+            )}
             <QuickFollowUpButton
               title={`Relancer ${deal.prospect ? deal.prospect.first_name + " " + deal.prospect.last_name : deal.name}`}
               assigneeId={deal.owner?.id ?? currentProfileId ?? ""}
@@ -332,7 +343,7 @@ export function DealDetailSheet({
                   </p>
                   {pinnedNotes.map((note) => (
                     <p key={note.id} className="text-sm">
-                      {note.content}
+                      {getNotePreviewText(note.content)}
                     </p>
                   ))}
                 </div>
@@ -364,85 +375,46 @@ export function DealDetailSheet({
               />
             </TabsContent>
 
-            <TabsContent value="historique" className="space-y-6 pt-4">
+            <TabsContent value="historique" className="space-y-4 pt-4">
               {loading ? (
                 <p className="text-sm text-muted-foreground">Chargement...</p>
               ) : (
                 <>
-                  <div>
-                    <p className="mb-2 text-sm font-medium">Historique des étapes</p>
-                    {transitions.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">Aucun déplacement enregistré.</p>
-                    ) : (
-                      <ul className="space-y-1.5">
-                        {transitions.map((t) => (
-                          <li
-                            key={t.id}
-                            className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
-                          >
-                            <span>
-                              <span className="text-muted-foreground">
-                                {t.from_stage?.name ?? "—"} →
-                              </span>{" "}
-                              <span
-                                className={`font-medium ${STAGE_ACCENT[t.to_stage?.name ?? ""] ?? ""}`}
-                              >
-                                {t.to_stage?.name}
-                              </span>
-                              <span className="ml-2 text-xs text-muted-foreground">
-                                {formatDateTime(t.occurred_at)}
-                                {t.actor ? ` · ${t.actor.full_name || t.actor.email}` : ""}
-                              </span>
-                            </span>
-                            <Badge
-                              variant={t.included_in_stats ? "secondary" : "outline"}
-                              className="text-[10px]"
-                            >
-                              {t.included_in_stats ? "Comptabilisé" : "Hors stats"}
-                            </Badge>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <div>
-                    <p className="mb-2 text-sm font-medium">Notes internes</p>
+                  {/* Timeline unifiée (§18) : notes, commentaires, activité CRM,
+                      e-mails et réunions Fireflies dans un seul flux
+                      chronologique — ces deux panneaux ne servent plus qu'à
+                      composer une nouvelle note/commentaire. */}
+                  <div className="space-y-3 rounded-md border border-border p-3">
                     <NotesPanel
                       entityType="deal"
                       entityId={deal.id}
                       notes={notes}
                       onChanged={() => refetch()}
+                      showList={false}
                     />
-                  </div>
-                  <div>
-                    <p className="mb-2 text-sm font-medium">Commentaires</p>
                     <CommentsPanel
                       entityType="deal"
                       entityId={deal.id}
                       comments={comments}
                       profiles={profiles}
                       onChanged={() => refetch()}
+                      showList={false}
                     />
                   </div>
-                  {deal.prospect && (
-                    <div>
-                      <p className="mb-2 text-sm font-medium">
-                        Historique des échanges avec {deal.prospect.first_name}{" "}
-                        {deal.prospect.last_name}
-                      </p>
-                      <HistorySection
-                        prospectId={deal.prospect.id}
-                        deals={prospectDeals}
-                        currentDealId={deal.id}
-                        activities={activities}
-                        nextAction={
-                          nextTask
-                            ? { title: nextTask.title, dueDate: nextTask.due_date }
-                            : null
-                        }
-                      />
-                    </div>
-                  )}
+                  <HistorySection
+                    prospectId={deal.prospect?.id}
+                    deals={prospectDeals}
+                    currentDealId={deal.id}
+                    activities={activities}
+                    notes={notes}
+                    comments={comments}
+                    nextAction={
+                      nextTask
+                        ? { id: nextTask.id, title: nextTask.title, dueDate: nextTask.due_date }
+                        : null
+                    }
+                    onEntityChanged={() => refetch()}
+                  />
                 </>
               )}
             </TabsContent>
@@ -479,7 +451,7 @@ export function DealDetailSheet({
       <AlertDialog open={confirmWinOpen} onOpenChange={setConfirmWinOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Marquer « {deal.name} » comme gagnée ?</AlertDialogTitle>
+            <AlertDialogTitle>Transférer « {deal.name} » dans Vente ?</AlertDialogTitle>
             <AlertDialogDescription>
               Cette action transférera l&apos;affaire dans Vente en R1. Elle quittera le pipeline CRM
               actif ; l&apos;historique, les tâches et les échanges restent liés à la même affaire.
@@ -505,6 +477,23 @@ export function DealDetailSheet({
         dealId={deal.id}
         open={reopenDialogOpen}
         onOpenChange={setReopenDialogOpen}
+        onDone={() => router.refresh()}
+      />
+
+      <MarkSalesWonDialog
+        dealId={deal.id}
+        dealName={deal.name}
+        wonStageId={salesWonStageId}
+        open={salesWonOpen}
+        onOpenChange={setSalesWonOpen}
+        onDone={() => router.refresh()}
+      />
+
+      <MarkSalesLostDialog
+        dealId={deal.id}
+        lostStageId={salesLostStageId}
+        open={salesLostOpen}
+        onOpenChange={setSalesLostOpen}
         onDone={() => router.refresh()}
       />
     </Sheet>

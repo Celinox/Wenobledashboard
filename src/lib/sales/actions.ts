@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
 import { isMissingTableError } from "@/lib/supabase/errors";
 import type { LossReason } from "@/lib/crm/types";
@@ -71,11 +72,13 @@ export async function moveDealStage(params: {
   if (!dealId || !toStageId) return { error: "Requête invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
 
   const { data: deal, error: dealError } = await supabase
     .from("deals")
     .select(
-      "id, stage_id, status, probability, source, pipeline_stages(pipeline_id, name, default_probability)"
+      "id, stage_id, status, probability, source, pipeline_stages!deals_stage_id_fkey(pipeline_id, name, default_probability)"
     )
     .eq("id", dealId)
     .eq("workspace_id", workspace.id)
@@ -248,6 +251,8 @@ export async function reopenSalesDeal(params: ReopenSalesDealParams): Promise<Mo
   if (!dealId || !pipelineId || !stageId) return { error: "Requête invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
 
   const { data: stage } = await supabase
     .from("pipeline_stages")
@@ -321,7 +326,10 @@ export async function updateDealProbability(
 ): Promise<MoveDealResult> {
   if (!dealId || probability < 0 || probability > 100) return { error: "Probabilité invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
+
   const { error } = await supabase
     .from("deals")
     .update({ probability })

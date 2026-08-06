@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
 
 const EXTENDED_DEAL_FIELDS = ["currency", "probability", "priority", "source"] as const;
@@ -121,6 +122,9 @@ export async function createPipeline(formData: FormData) {
   if (!name) return { error: "Le nom du pipeline est requis." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.pipeline.manage");
+  if (denied) return { error: denied };
+
   const position = await nextPosition(supabase, "pipelines", workspace.id);
 
   const { data: pipeline, error } = await supabase
@@ -151,7 +155,9 @@ export async function renamePipeline(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   if (!id || !name) return { error: "Nom invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.pipeline.manage");
+  if (denied) return { error: denied };
   if (await isPipelineLocked(supabase, id, workspace.id)) return { error: LOCKED_ERROR };
 
   const { error } = await supabase
@@ -170,7 +176,9 @@ export async function createStage(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   if (!pipelineId || !name) return { error: "Nom invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.pipeline.manage");
+  if (denied) return { error: denied };
   if (await isPipelineLocked(supabase, pipelineId, workspace.id)) return { error: LOCKED_ERROR };
 
   const position = await nextPosition(supabase, "pipeline_stages", workspace.id, {
@@ -193,7 +201,9 @@ export async function renameStage(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   if (!id || !name) return { error: "Nom invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.pipeline.manage");
+  if (denied) return { error: denied };
   if (await isStageLocked(supabase, id, workspace.id)) return { error: LOCKED_ERROR };
 
   const { error } = await supabase
@@ -211,7 +221,9 @@ export async function deleteStage(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return { error: "Étape invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.pipeline.manage");
+  if (denied) return { error: denied };
   if (await isStageLocked(supabase, id, workspace.id)) return { error: LOCKED_ERROR };
 
   const { error } = await supabase
@@ -241,7 +253,9 @@ export async function moveStage(formData: FormData) {
     return { error: "Requête invalide." };
   }
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.pipeline.manage");
+  if (denied) return { error: denied };
   if (await isStageLocked(supabase, id, workspace.id)) return { error: LOCKED_ERROR };
 
   const { data: stage } = await supabase
@@ -390,7 +404,7 @@ export async function updateDeal(formData: FormData) {
 
   const { data: before } = await supabase
     .from("deals")
-    .select("stage_id, owner_id, status, amount, source, pipeline_stages(name)")
+    .select("stage_id, owner_id, status, amount, source, pipeline_stages!deals_stage_id_fkey(name)")
     .eq("id", id)
     .eq("workspace_id", workspace.id)
     .single();
@@ -602,6 +616,68 @@ export async function deleteDeal(formData: FormData) {
 
   revalidatePath("/crm/affaires");
   return { success: true };
+}
+
+// ---------- Actions groupées (§29) — sélection multiple sur le Kanban ----------
+
+export async function bulkUpdateDealsOwner(ids: string[], ownerId: string) {
+  if (ids.length === 0 || !ownerId) return { error: "Sélection invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
+
+  const { error } = await supabase
+    .from("deals")
+    .update({ owner_id: ownerId })
+    .in("id", ids)
+    .eq("workspace_id", workspace.id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/crm/affaires");
+  return { success: true, updated: ids.length };
+}
+
+export async function bulkArchiveDeals(ids: string[], archived: boolean) {
+  if (ids.length === 0) return { error: "Sélection invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.update");
+  if (denied) return { error: denied };
+
+  const { error } = await supabase
+    .from("deals")
+    .update({ is_archived: archived })
+    .in("id", ids)
+    .eq("workspace_id", workspace.id);
+  if (error) {
+    if (error.code === "42703") {
+      return { error: "L'archivage nécessite la migration de base de données 0006, pas encore appliquée." };
+    }
+    return { error: error.message };
+  }
+
+  revalidatePath("/crm/affaires");
+  return { success: true, updated: ids.length };
+}
+
+export async function bulkDeleteDeals(ids: string[]) {
+  if (ids.length === 0) return { error: "Sélection invalide." };
+
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.deal.delete");
+  if (denied) return { error: denied };
+
+  let deleted = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    const { error } = await supabase.from("deals").delete().eq("id", id).eq("workspace_id", workspace.id);
+    if (error) skipped++;
+    else deleted++;
+  }
+
+  revalidatePath("/crm/affaires");
+  return { success: true, deleted, skipped };
 }
 
 export type ImportDealRow = {

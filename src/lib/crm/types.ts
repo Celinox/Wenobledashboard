@@ -245,11 +245,15 @@ export type SourceOptionValue = (typeof SOURCE_OPTIONS)[number]["value"];
 
 export type CurrentPhase = "crm" | "sales" | "closed";
 
+// Une Affaire CRM transférée vers Vente n'est jamais "gagnée" côté CRM —
+// "transferred" est distinct de "won" (cf. migration 0042).
+export type CrmDealStatus = "open" | "won" | "lost" | "transferred";
+
 export type DealPhaseFields = {
   current_phase: CurrentPhase;
   crm_pipeline_id: string | null;
   crm_stage_id: string | null;
-  crm_status: DealStatus;
+  crm_status: CrmDealStatus;
   crm_closed_at: string | null;
   crm_closed_by_user_id: string | null;
   crm_loss_reason: LossReason | null;

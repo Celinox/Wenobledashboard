@@ -16,9 +16,9 @@ import { SalesOwnerFilter } from "@/components/crm/sales-owner-filter";
 export default async function VentesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stage?: string; owner?: string }>;
+  searchParams: Promise<{ stage?: string; owner?: string; deal?: string }>;
 }) {
-  const { stage: stageFilter, owner: ownerFilter } = await searchParams;
+  const { stage: stageFilter, owner: ownerFilter, deal: openDealId } = await searchParams;
   const { supabase, workspace } = await requireActiveWorkspace();
   const pipeline = await getSalesPipeline(supabase, workspace.id);
 
@@ -48,10 +48,15 @@ export default async function VentesPage({
     company: p.company,
   }));
 
+  // Les affaires clôturées (gagnées/perdues) ne restent jamais affichées sur
+  // le Kanban Vente actif — colonnes Gagné/Perdu retirées de la vue active,
+  // elles ne vivent plus que dans l'onglet Historique.
+  const openDeals = deals.filter((d) => d.sales_status === "open");
+
   // Filtre "Responsable" partagé avec Statistiques/Historique (§14) — filtré
   // côté serveur, jamais mélangé avec les prospects encore en CRM (§13) :
   // `deals` provient déjà exclusivement des étapes du Pipeline Vente verrouillé.
-  const filteredDeals = ownerFilter ? deals.filter((d) => d.owner?.id === ownerFilter) : deals;
+  const filteredDeals = ownerFilter ? openDeals.filter((d) => d.owner?.id === ownerFilter) : openDeals;
 
   const tasks = await getTasksByDealIds(supabase, filteredDeals.map((d) => d.id));
   const tasksByDeal = groupTasksByDeal(tasks);
@@ -97,6 +102,7 @@ export default async function VentesPage({
           highlightStageName={stageFilter}
           prospects={prospectOptions}
           nextTaskByDeal={nextTaskByDeal}
+          openDealId={openDealId ?? null}
         />
       </div>
     </div>

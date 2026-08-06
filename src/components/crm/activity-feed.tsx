@@ -40,6 +40,14 @@ export function describeActivity(activity: Activity): string {
       return "a marqué l'affaire comme perdue";
     case "deal_reopened":
       return "a rouvert l'affaire";
+    case "crm_deal_lost":
+      return "a marqué l'affaire comme perdue (CRM)";
+    case "crm_deal_reopened":
+      return "a rouvert l'affaire depuis l'Historique CRM";
+    case "crm_deal_transferred_to_sales":
+      return "a transféré l'affaire vers Vente";
+    case "sales_deal_reopened":
+      return "a rouvert l'affaire depuis l'Historique Vente";
     case "note_added":
       return "a ajouté une note";
     case "comment_added":

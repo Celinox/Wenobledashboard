@@ -13,15 +13,16 @@ export default async function CrmHistoriquePage() {
       <div>
         <h1 className="font-heading text-2xl font-bold text-foreground">Historique CRM</h1>
         <p className="text-sm text-muted-foreground">
-          Affaires perdues, ou gagnées puis transférées vers Vente — rien n&apos;est supprimé.
+          Affaires perdues avant tout passage en Vente, ou rouvertes depuis — rien n&apos;est
+          supprimé. Les affaires transférées vers Vente n&apos;apparaissent jamais ici.
         </p>
       </div>
 
       {deals.length === 0 ? (
         <EmptyState
           icon={History}
-          title="Aucune affaire clôturée pour l'instant"
-          description="Les affaires perdues ou transférées vers Vente apparaîtront ici."
+          title="Aucune affaire perdue pour l'instant"
+          description="Les affaires perdues avant leur passage en Vente apparaîtront ici."
         />
       ) : (
         <CrmHistoryTable deals={deals} />

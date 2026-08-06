@@ -46,7 +46,7 @@ export async function getSourceUsage(
 ): Promise<Record<string, SourceUsage>> {
   const { data, error } = await supabase
     .from("deals")
-    .select("source_id, status, stage_id, pipeline_stages(name)")
+    .select("source_id, status, stage_id, pipeline_stages!deals_stage_id_fkey(name)")
     .eq("workspace_id", workspaceId)
     .not("source_id", "is", null);
 

@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { ExternalLink } from "lucide-react";
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { createClient } from "@/lib/supabase/client";
@@ -24,6 +26,7 @@ import { EntityActionsMenu } from "@/components/crm/entity-actions-menu";
 import { HistorySection } from "@/components/crm/history/history-section";
 import { FirefliesSearchButton } from "./fireflies-search-button";
 import { autoSyncFirefliesForProspect } from "@/lib/crm/fireflies-search";
+import { getNotePreviewText } from "@/lib/crm/rich-text";
 
 const dealStatusLabel: Record<string, string> = {
   open: "En cours",
@@ -44,7 +47,7 @@ export function ProspectDetailSheet({
   onOpenChange: (open: boolean) => void;
   profiles: ProfileRow[];
   currentProfileId: string | null;
-  linkedDeals: { id: string; name: string; status: string }[];
+  linkedDeals: { id: string; name: string; status: string; current_phase: "crm" | "sales" | "closed" }[];
 }) {
   const router = useRouter();
 
@@ -162,6 +165,17 @@ export function ProspectDetailSheet({
     router.refresh();
   }
 
+  // Navigation cliente immédiate vers l'affaire liée : une affaire encore en
+  // CRM s'ouvre sur le board Affaires, une affaire transférée s'ouvre sur le
+  // Kanban Vente — jamais de fiche approximative reconstruite ici.
+  function openDeal(deal: { id: string; current_phase: "crm" | "sales" | "closed" }) {
+    if (deal.current_phase === "crm") {
+      router.push(`/crm/affaires?deal=${deal.id}`);
+    } else {
+      router.push(`/ventes?deal=${deal.id}`);
+    }
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
@@ -177,13 +191,18 @@ export function ProspectDetailSheet({
               </div>
             </div>
           </div>
-          <div className="pt-2">
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             <QuickFollowUpButton
               title={`Relancer ${prospect.first_name} ${prospect.last_name}`}
               assigneeId={prospect.owner_id ?? currentProfileId ?? ""}
               prospectId={prospect.id}
               onCreated={() => refetch()}
             />
+            {linkedDeals.length === 1 && (
+              <Button variant="outline" size="sm" onClick={() => openDeal(linkedDeals[0])}>
+                Ouvrir l&apos;affaire
+              </Button>
+            )}
           </div>
         </SheetHeader>
 
@@ -204,7 +223,7 @@ export function ProspectDetailSheet({
                   </p>
                   {pinnedNotes.map((note) => (
                     <p key={note.id} className="text-sm">
-                      {note.content}
+                      {getNotePreviewText(note.content)}
                     </p>
                   ))}
                 </div>
@@ -305,7 +324,7 @@ export function ProspectDetailSheet({
                 activities={activities}
                 nextAction={
                   nextTask
-                    ? { title: nextTask.title, dueDate: nextTask.due_date }
+                    ? { id: nextTask.id, title: nextTask.title, dueDate: nextTask.due_date }
                     : null
                 }
                 reloadSignal={historyReloadTick}
@@ -332,14 +351,20 @@ export function ProspectDetailSheet({
               ) : (
                 <ul className="space-y-1.5">
                   {linkedDeals.map((deal) => (
-                    <li
-                      key={deal.id}
-                      className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm"
-                    >
-                      <span>{deal.name}</span>
-                      <Badge variant="secondary">
-                        {dealStatusLabel[deal.status] ?? deal.status}
-                      </Badge>
+                    <li key={deal.id}>
+                      <button
+                        type="button"
+                        onClick={() => openDeal(deal)}
+                        className="flex w-full items-center justify-between rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-accent-orange/5"
+                      >
+                        <span>{deal.name}</span>
+                        <span className="flex items-center gap-2">
+                          <Badge variant="secondary">
+                            {deal.current_phase === "sales" ? "Vente" : dealStatusLabel[deal.status] ?? deal.status}
+                          </Badge>
+                          <ExternalLink className="size-3.5 text-muted-foreground" />
+                        </span>
+                      </button>
                     </li>
                   ))}
                 </ul>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -13,10 +13,12 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { toast } from "sonner";
-import { Search } from "lucide-react";
-import { moveDealPosition } from "../actions";
+import { useRouter } from "next/navigation";
+import { Archive, ArchiveRestore, Search, Trash2 } from "lucide-react";
+import { moveDealPosition, bulkArchiveDeals, bulkDeleteDeals, bulkUpdateDealsOwner } from "../actions";
 import type { DealWithRelations, ProfileRow } from "@/lib/crm/queries";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -24,9 +26,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { DealCard, type NextTaskInfo } from "./deal-card";
 import { KanbanColumn } from "./kanban-column";
 import { DealDetailSheet } from "./deal-detail-sheet";
+import { useRowSelection } from "@/lib/crm/use-row-selection";
+import { BulkActionBar } from "@/components/crm/bulk-action-bar";
+import { BulkOwnerButton } from "@/components/crm/bulk-owner-button";
+import { Badge } from "@/components/ui/badge";
+import { X } from "lucide-react";
+import {
+  OwnerFilter,
+  OWNER_FILTER_ALL,
+  matchesOwnerFilter,
+} from "@/components/crm/owner-filter";
 
 const statusLabels: Record<string, string> = {
   open: "En cours",
@@ -58,6 +80,7 @@ export function KanbanBoard({
   profiles,
   currentProfileId,
   nextTaskByDeal,
+  openDealId,
 }: {
   stages: Stage[];
   deals: DealWithRelations[];
@@ -65,14 +88,66 @@ export function KanbanBoard({
   profiles: ProfileRow[];
   currentProfileId: string | null;
   nextTaskByDeal?: Record<string, NextTaskInfo>;
+  openDealId?: string | null;
 }) {
   const [columns, setColumns] = useState(() => groupByStage(deals, stages));
-  const [selectedDeal, setSelectedDeal] = useState<DealWithRelations | null>(null);
+  const [selectedDeal, setSelectedDeal] = useState<DealWithRelations | null>(
+    () => deals.find((d) => d.id === openDealId) ?? null
+  );
   const [activeDeal, setActiveDeal] = useState<DealWithRelations | null>(null);
   const [prospectsState, setProspectsState] = useState(prospects);
   const [search, setSearch] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const router = useRouter();
+  const [isBulkPending, startBulkTransition] = useTransition();
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [selectionEnabled, setSelectionEnabled] = useState(false);
+  const selection = useRowSelection();
+
+  function handleBulkOwner(ownerId: string) {
+    startBulkTransition(async () => {
+      const result = await bulkUpdateDealsOwner(selection.selectedArray, ownerId);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`Responsable mis à jour pour ${result.updated} affaire${result.updated! > 1 ? "s" : ""}.`);
+      selection.clear();
+      router.refresh();
+    });
+  }
+
+  function handleBulkArchive(archived: boolean) {
+    startBulkTransition(async () => {
+      const result = await bulkArchiveDeals(selection.selectedArray, archived);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(archived ? "Affaires archivées." : "Affaires désarchivées.");
+      selection.clear();
+      router.refresh();
+    });
+  }
+
+  function handleBulkDelete() {
+    startBulkTransition(async () => {
+      const result = await bulkDeleteDeals(selection.selectedArray);
+      setConfirmDeleteOpen(false);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.skipped! > 0) {
+        toast.warning(`${result.deleted} supprimée${result.deleted! > 1 ? "s" : ""}, ${result.skipped} échec(s).`);
+      } else {
+        toast.success(`${result.deleted} affaire${result.deleted! > 1 ? "s" : ""} supprimée${result.deleted! > 1 ? "s" : ""}.`);
+      }
+      selection.clear();
+      router.refresh();
+    });
+  }
 
   const stageOptions = useMemo(
     () => stages.map((s) => ({ id: s.id, name: s.name, is_locked: s.is_locked })),
@@ -90,6 +165,16 @@ export function KanbanBoard({
   useEffect(() => {
     setSelectedDeal((prev) => (prev ? (deals.find((d) => d.id === prev.id) ?? null) : prev));
   }, [deals]);
+
+  // Navigation directe depuis une autre fiche ("Ouvrir l'affaire") : le
+  // composant peut déjà être monté (même route, juste un nouveau ?deal=),
+  // donc l'initialiseur de useState seul ne suffit pas à rouvrir la fiche.
+  useEffect(() => {
+    if (!openDealId) return;
+    const match = deals.find((d) => d.id === openDealId);
+    if (match) setSelectedDeal(match);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDealId]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
@@ -183,7 +268,7 @@ export function KanbanBoard({
   }
 
   function matchesFilters(deal: DealWithRelations) {
-    if (ownerFilter !== "all" && deal.owner?.id !== ownerFilter) return false;
+    if (!matchesOwnerFilter(deal.owner?.id, ownerFilter, currentProfileId)) return false;
     if (statusFilter !== "all" && deal.status !== statusFilter) return false;
     if (search.trim()) {
       const haystack =
@@ -191,6 +276,33 @@ export function KanbanBoard({
       if (!haystack.includes(search.trim().toLowerCase())) return false;
     }
     return true;
+  }
+
+  const visibleDeals = useMemo(
+    () => Object.values(columns).flat().filter(matchesFilters),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [columns, ownerFilter, statusFilter, search, currentProfileId]
+  );
+  const visibleTotal = visibleDeals.reduce((sum, d) => sum + (d.amount ?? 0), 0);
+  const activeFilterBadges: { key: string; label: string; onRemove: () => void }[] = [];
+  if (search.trim()) {
+    activeFilterBadges.push({ key: "search", label: `« ${search.trim()} »`, onRemove: () => setSearch("") });
+  }
+  if (ownerFilter !== OWNER_FILTER_ALL) {
+    const label =
+      ownerFilter === "__me__"
+        ? "Moi"
+        : ownerFilter === "__unassigned__"
+          ? "Sans responsable"
+          : profiles.find((p) => p.id === ownerFilter)?.full_name || "Responsable";
+    activeFilterBadges.push({ key: "owner", label, onRemove: () => setOwnerFilter(OWNER_FILTER_ALL) });
+  }
+  if (statusFilter !== "all") {
+    activeFilterBadges.push({
+      key: "status",
+      label: statusLabels[statusFilter] ?? statusFilter,
+      onRemove: () => setStatusFilter("all"),
+    });
   }
 
   return (
@@ -205,25 +317,12 @@ export function KanbanBoard({
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Select value={ownerFilter} onValueChange={(v) => setOwnerFilter(v ?? "all")}>
-          <SelectTrigger className="w-52">
-            <SelectValue placeholder="Tous les responsables">
-              {(value: string | null) => {
-                if (!value || value === "all") return "Tous les responsables";
-                const profile = profiles.find((p) => p.id === value);
-                return profile ? profile.full_name || profile.email : "Tous les responsables";
-              }}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Tous les responsables</SelectItem>
-            {profiles.map((profile) => (
-              <SelectItem key={profile.id} value={profile.id}>
-                {profile.full_name || profile.email}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <OwnerFilter
+          value={ownerFilter}
+          onChange={setOwnerFilter}
+          profiles={profiles}
+          currentProfileId={currentProfileId}
+        />
         <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v ?? "all")}>
           <SelectTrigger className="w-44">
             <SelectValue placeholder="Tous les statuts">
@@ -239,7 +338,40 @@ export function KanbanBoard({
             <SelectItem value="lost">Perdue</SelectItem>
           </SelectContent>
         </Select>
+        <Button
+          variant={selectionEnabled ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => {
+            setSelectionEnabled((v) => !v);
+            if (selectionEnabled) selection.clear();
+          }}
+        >
+          {selectionEnabled ? "Terminer la sélection" : "Sélectionner"}
+        </Button>
+        <span className="ml-auto whitespace-nowrap text-sm text-muted-foreground">
+          {visibleDeals.length} affaire{visibleDeals.length > 1 ? "s" : ""}
+          {visibleTotal > 0 &&
+            ` · ${new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(visibleTotal)}`}
+        </span>
       </div>
+
+      {activeFilterBadges.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeFilterBadges.map((f) => (
+            <Badge key={f.key} variant="secondary" className="gap-1 pr-1">
+              {f.label}
+              <button
+                type="button"
+                onClick={f.onRemove}
+                className="rounded-full p-0.5 hover:bg-foreground/10"
+                title="Retirer ce filtre"
+              >
+                <X className="size-3" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+      )}
 
       <DndContext
         sensors={sensors}
@@ -262,6 +394,9 @@ export function KanbanBoard({
               currentProfileId={currentProfileId}
               nextTaskByDeal={nextTaskByDeal}
               onDealClick={setSelectedDeal}
+              selectionMode={selectionEnabled}
+              isSelected={selection.isSelected}
+              onToggleSelect={selection.toggle}
             />
           ))}
         </div>
@@ -281,6 +416,45 @@ export function KanbanBoard({
         currentProfileId={currentProfileId}
         stages={stageOptions}
       />
+
+      <BulkActionBar count={selection.selectedArray.length} onClear={selection.clear}>
+        <BulkOwnerButton profiles={profiles} onSelect={handleBulkOwner} disabled={isBulkPending} />
+        <Button variant="outline" size="sm" onClick={() => handleBulkArchive(true)} disabled={isBulkPending}>
+          <Archive className="size-3.5" />
+          Archiver
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => handleBulkArchive(false)} disabled={isBulkPending}>
+          <ArchiveRestore className="size-3.5" />
+          Désarchiver
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="text-destructive"
+          onClick={() => setConfirmDeleteOpen(true)}
+          disabled={isBulkPending}
+        >
+          <Trash2 className="size-3.5" />
+          Supprimer
+        </Button>
+      </BulkActionBar>
+
+      <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Supprimer {selection.selectedArray.length} affaire{selection.selectedArray.length > 1 ? "s" : ""} ?
+            </AlertDialogTitle>
+            <AlertDialogDescription>Cette action est irréversible.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isBulkPending}>Annuler</AlertDialogCancel>
+            <AlertDialogAction onClick={handleBulkDelete} disabled={isBulkPending}>
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

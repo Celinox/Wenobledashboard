@@ -11,7 +11,12 @@ import { CreateProspectDialog } from "./_components/create-prospect-dialog";
 import { ImportProspectsDialog } from "./_components/import-prospects-dialog";
 import { ProspectsTable } from "./_components/prospects-table";
 
-export default async function ProspectsPage() {
+export default async function ProspectsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ prospect?: string }>;
+}) {
+  const { prospect: openProspectId } = await searchParams;
   const { supabase, workspace } = await requireActiveWorkspace();
   const [prospects, profiles, deals, currentProfileId] = await Promise.all([
     getProspects(supabase, workspace.id),
@@ -20,13 +25,17 @@ export default async function ProspectsPage() {
     getCurrentProfileId(supabase),
   ]);
 
-  const dealsByProspect: Record<string, { id: string; name: string; status: string }[]> = {};
+  const dealsByProspect: Record<
+    string,
+    { id: string; name: string; status: string; current_phase: "crm" | "sales" | "closed" }[]
+  > = {};
   for (const deal of deals) {
     if (!dealsByProspect[deal.prospect_id]) dealsByProspect[deal.prospect_id] = [];
     dealsByProspect[deal.prospect_id].push({
       id: deal.id,
       name: deal.name,
       status: deal.status,
+      current_phase: deal.current_phase,
     });
   }
 
@@ -50,6 +59,7 @@ export default async function ProspectsPage() {
           profiles={profiles}
           currentProfileId={currentProfileId}
           dealsByProspect={dealsByProspect}
+          openProspectId={openProspectId ?? null}
         />
       )}
     </div>

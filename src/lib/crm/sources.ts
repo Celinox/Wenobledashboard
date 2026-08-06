@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { requirePermission } from "@/lib/permissions/service";
 import { isMissingTableError } from "@/lib/supabase/errors";
 
 const MAX_NAME_LENGTH = 60;
@@ -33,6 +34,8 @@ export async function createSource(formData: FormData) {
   }
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.source.manage");
+  if (denied) return { error: denied };
 
   const duplicate = await findDuplicate(supabase, workspace.id, name);
   if (duplicate) {
@@ -77,7 +80,10 @@ export async function updateSource(formData: FormData) {
     return { error: `Le nom ne doit pas dépasser ${MAX_NAME_LENGTH} caractères.` };
   }
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.source.manage");
+  if (denied) return { error: denied };
+
   const duplicate = await findDuplicate(supabase, workspace.id, name, id);
   if (duplicate) {
     return { error: `Une source « ${duplicate.name} » existe déjà.` };
@@ -100,7 +106,9 @@ export async function setSourceActive(formData: FormData) {
   const active = formData.get("active") !== "false";
   if (!id) return { error: "Source invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.source.manage");
+  if (denied) return { error: denied };
   // Archiver ne modifie jamais les affaires déjà rattachées : elles conservent
   // leur source, y compris archivée — seule la proposition aux nouvelles affaires change.
   const { error } = await supabase
@@ -116,7 +124,10 @@ export async function setSourceActive(formData: FormData) {
 }
 
 export async function reorderSources(orderedIds: string[]) {
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.source.manage");
+  if (denied) return { error: denied };
+
   await Promise.all(
     orderedIds.map((id, index) =>
       supabase.from("sources").update({ position: index }).eq("id", id).eq("workspace_id", workspace.id)
@@ -130,7 +141,10 @@ export async function deleteSource(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return { error: "Source invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.source.manage");
+  if (denied) return { error: denied };
+
   const { count } = await supabase
     .from("deals")
     .select("id", { count: "exact", head: true })
@@ -157,7 +171,10 @@ export async function mergeSources(formData: FormData) {
     return { error: "Sélectionne une source principale différente de la source à fusionner." };
   }
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const denied = await requirePermission(supabase, workspace.id, user.id, "crm.source.manage");
+  if (denied) return { error: denied };
+
   const { data: target } = await supabase
     .from("sources")
     .select("name")

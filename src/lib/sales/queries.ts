@@ -70,9 +70,9 @@ export type SalesDeal = DealWithRelations & {
 };
 
 const SALES_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, sales_pipeline_id, sales_stage_id, current_phase, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, sales_pipeline_id, sales_stage_id, current_phase, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const SALES_DEAL_COLUMNS_FALLBACK =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 
 function withSalesDealDefaults(row: Record<string, unknown>): SalesDeal {
   return {
@@ -120,7 +120,7 @@ export async function getSalesDealsByStageIds(
     ({ data, error } = await supabase
       .from("deals")
       .select(
-        "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), owner:profiles!deals_owner_id_fkey(id, full_name, email)"
+        "id, name, stage_id, position, amount, estimated_close_date, status, note, created_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)"
       )
       .in("stage_id", stageIds)
       .order("position", { ascending: true }));
@@ -145,12 +145,12 @@ export type SalesHistoryDeal = {
   sales_last_stage_id: string | null;
   created_at: string;
   owner: { id: string; full_name: string | null; email: string | null } | null;
-  prospect: { id: string; first_name: string; last_name: string; company: string | null } | null;
+  prospect: { id: string; first_name: string; last_name: string; company: string | null; phone: string | null } | null;
   sales_last_stage: { id: string; name: string } | null;
 };
 
 const SALES_HISTORY_COLUMNS =
-  "id, name, amount, currency, source, sales_status, sales_closed_at, sales_closure_comment, loss_reason, sales_last_stage_id, created_at, owner:profiles!deals_owner_id_fkey(id, full_name, email), prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company), sales_last_stage:pipeline_stages!deals_sales_last_stage_id_fkey(id, name)";
+  "id, name, amount, currency, source, sales_status, sales_closed_at, sales_closure_comment, loss_reason, sales_last_stage_id, created_at, owner:profiles!deals_owner_id_fkey(id, full_name, email), prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), sales_last_stage:pipeline_stages!deals_sales_last_stage_id_fkey(id, name)";
 
 // Source de vérité de l'Historique Vente : sales_status UNIQUEMENT (§9) —
 // jamais crm_status, jamais deals.status legacy. Une affaire dont

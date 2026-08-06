@@ -1,7 +1,7 @@
 "use client";
 
 import { useDraggable } from "@dnd-kit/core";
-import { Clock } from "lucide-react";
+import { Clock, Phone } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import type { SalesDeal } from "@/lib/sales/queries";
@@ -79,6 +79,13 @@ export function SalesDealCard({
         <p className="text-xs text-muted-foreground">
           {deal.prospect.first_name} {deal.prospect.last_name}
           {deal.prospect.company ? ` · ${deal.prospect.company}` : ""}
+        </p>
+      )}
+
+      {deal.prospect?.phone && (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Phone className="size-3" />
+          {deal.prospect.phone}
         </p>
       )}
 
