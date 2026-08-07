@@ -101,6 +101,7 @@ export const navModules: NavModule[] = [
     children: [
       { href: "/crm/affaires", label: "Affaires", icon: Briefcase },
       { href: "/crm/prospects", label: "Prospects", icon: Users },
+      { href: "/crm/database", label: "Database", icon: Database },
       {
         href: "/ventes",
         label: "Vente",

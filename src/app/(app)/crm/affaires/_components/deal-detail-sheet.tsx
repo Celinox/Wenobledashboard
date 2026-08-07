@@ -283,7 +283,7 @@ export function DealDetailSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+      <SheetContent className="w-full overflow-y-auto sm:max-w-3xl lg:max-w-4xl">
         <SheetHeader>
           <div className="flex items-start justify-between gap-2">
             <div>
