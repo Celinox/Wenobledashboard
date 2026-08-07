@@ -409,17 +409,19 @@ export async function updateDeal(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .single();
 
-  let { error } = await supabase
+  const { error } = await supabase
     .from("deals")
     .update(fields)
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error?.code === "42703") {
-    ({ error } = await supabase
-      .from("deals")
-      .update(stripExtendedDealFields(fields))
-      .eq("id", id)
-      .eq("workspace_id", workspace.id));
+    // Ne JAMAIS réessayer en silence en retirant currency/probability/priority/
+    // source puis rapporter un succès : l'utilisateur croirait ces champs
+    // enregistrés alors qu'ils viennent d'être perdus. On échoue clairement.
+    return {
+      error:
+        "Certains champs (devise, probabilité, priorité ou source) n'ont pas pu être enregistrés : la base de données n'est pas à jour. Contacte un administrateur.",
+    };
   }
   if (error) return { error: error.message };
 

@@ -135,6 +135,11 @@ export function ProspectDetailSheet({
       } else if (result.status === "skipped_not_connected") {
         setFirefliesStatus("not_connected");
       } else {
+        // Message précis loggé (jamais affiché brut à l'utilisateur, cf.
+        // firefliesStatus === "error" ci-dessous) — indispensable pour
+        // diagnostiquer une erreur Fireflies sans accès direct aux logs
+        // serveur.
+        if ("message" in result) console.error("Fireflies auto-sync:", result.message);
         setFirefliesStatus("error");
       }
     });

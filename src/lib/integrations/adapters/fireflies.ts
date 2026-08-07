@@ -126,10 +126,13 @@ export class FirefliesApiAdapter implements ApiAdapter {
 
   /**
    * Recherche des transcripts Fireflies filtrés par participant et période —
-   * champs conformes à la documentation publique GraphQL de Fireflies
-   * (query `transcripts`). Jamais testé contre un compte réel (aucun jeton
-   * disponible dans cet environnement) : à vérifier au premier usage réel,
-   * ne pas considérer comme garanti sans un essai en conditions réelles.
+   * champs vérifiés contre la documentation publique GraphQL de Fireflies
+   * (https://docs.fireflies.ai/graphql-api/query/transcripts). Le filtre
+   * `participant_email` (scalaire) est marqué déprécié par Fireflies au
+   * profit de `participants` (liste) — utilisé ici pour éviter un
+   * comportement instable sur un argument déprécié. Non testé contre un
+   * compte réel (aucun jeton disponible dans cet environnement) : à
+   * vérifier au premier usage réel.
    */
   async searchTranscriptsByParticipant(
     apiKey: string,
@@ -141,8 +144,8 @@ export class FirefliesApiAdapter implements ApiAdapter {
     | { ok: false; errorCode: "unreachable" | "auth" | "api_error"; message: string }
   > {
     const query = `
-      query Search($email: String, $fromDate: DateTime, $toDate: DateTime) {
-        transcripts(participant_email: $email, fromDate: $fromDate, toDate: $toDate) {
+      query Search($participants: [String], $fromDate: DateTime, $toDate: DateTime) {
+        transcripts(participants: $participants, fromDate: $fromDate, toDate: $toDate) {
           id
           title
           date
@@ -165,7 +168,7 @@ export class FirefliesApiAdapter implements ApiAdapter {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
           query,
-          variables: { email: participantEmail, fromDate: fromDateIso, toDate: toDateIso },
+          variables: { participants: [participantEmail], fromDate: fromDateIso, toDate: toDateIso },
         }),
       });
     } catch {

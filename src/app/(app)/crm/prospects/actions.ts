@@ -111,17 +111,19 @@ export async function updateProspect(formData: FormData) {
 
   const companyId = fields.company ? await findOrCreateCompany(supabase, workspace.id, fields.company) : null;
 
-  let { error } = await supabase
+  const { error } = await supabase
     .from("prospects")
     .update({ ...fields, company_id: companyId })
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error?.code === "42703") {
-    ({ error } = await supabase
-      .from("prospects")
-      .update(stripExtendedProspectFields(fields))
-      .eq("id", id)
-      .eq("workspace_id", workspace.id));
+    // Ne JAMAIS réessayer en silence en retirant statut/source/localisation
+    // puis rapporter un succès : l'utilisateur croirait ces champs
+    // enregistrés alors qu'ils viennent d'être perdus. On échoue clairement.
+    return {
+      error:
+        "Certains champs (statut, source ou localisation) n'ont pas pu être enregistrés : la base de données n'est pas à jour. Contacte un administrateur.",
+    };
   }
   if (error) return { error: error.message };
 
