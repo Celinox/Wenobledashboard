@@ -173,12 +173,24 @@ export type AutoSyncResult =
 export async function autoSyncFirefliesForProspect(prospectId: string, options?: { force?: boolean }): Promise<AutoSyncResult> {
   const { supabase, workspace } = await requireActiveWorkspace();
 
-  const { data: prospect } = await supabase
+  const { data: prospect, error: prospectError } = await supabase
     .from("prospects")
     .select("id, fireflies_synced_at")
     .eq("id", prospectId)
     .eq("workspace_id", workspace.id)
     .maybeSingle();
+  // Erreur distincte de "aucune ligne" — sinon une colonne manquante
+  // (migration 0034 non appliquée) s'affiche comme "Prospect introuvable",
+  // un message trompeur qui ne dit rien de la vraie cause.
+  if (prospectError) {
+    return {
+      status: "error",
+      message:
+        prospectError.code === "42703"
+          ? "Cette fonctionnalité nécessite la migration 0034_prospects_fireflies_sync.sql — applique-la dans le SQL Editor Supabase."
+          : prospectError.message,
+    };
+  }
   if (!prospect) return { status: "error", message: "Prospect introuvable." };
 
   const syncedAt = prospect.fireflies_synced_at as string | null;

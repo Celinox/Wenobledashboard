@@ -59,6 +59,7 @@ export function ProspectDetailSheet({
   const [firefliesStatus, setFirefliesStatus] = useState<
     "idle" | "syncing" | "done" | "error" | "not_connected" | "no_email"
   >("idle");
+  const [firefliesErrorMessage, setFirefliesErrorMessage] = useState<string | null>(null);
   const [historyReloadTick, setHistoryReloadTick] = useState(0);
   // Garde-fou côté client (§6) : une vraie ouverture de fiche par
   // prospect.id ne doit déclencher qu'une seule synchro, même avec le
@@ -135,11 +136,9 @@ export function ProspectDetailSheet({
       } else if (result.status === "skipped_not_connected") {
         setFirefliesStatus("not_connected");
       } else {
-        // Message précis loggé (jamais affiché brut à l'utilisateur, cf.
-        // firefliesStatus === "error" ci-dessous) — indispensable pour
-        // diagnostiquer une erreur Fireflies sans accès direct aux logs
-        // serveur.
-        if ("message" in result) console.error("Fireflies auto-sync:", result.message);
+        const message = "message" in result ? result.message : null;
+        if (message) console.error("Fireflies auto-sync:", message);
+        setFirefliesErrorMessage(message);
         setFirefliesStatus("error");
       }
     });
@@ -306,7 +305,9 @@ export function ProspectDetailSheet({
               )}
               {firefliesStatus === "error" && (
                 <p className="text-xs text-muted-foreground">
-                  La dernière mise à jour automatique a échoué. Les données existantes restent disponibles.{" "}
+                  {firefliesErrorMessage?.includes("migration")
+                    ? firefliesErrorMessage
+                    : "La dernière mise à jour automatique a échoué. Les données existantes restent disponibles."}{" "}
                   <button
                     type="button"
                     className="underline"
@@ -314,6 +315,7 @@ export function ProspectDetailSheet({
                       syncedProspectIdRef.current = null;
                       setFirefliesStatus("syncing");
                       autoSyncFirefliesForProspect(prospect.id, { force: true }).then((r) => {
+                        setFirefliesErrorMessage("message" in r ? r.message : null);
                         setFirefliesStatus(r.status === "error" ? "error" : r.status === "skipped_not_connected" ? "not_connected" : "done");
                         if (r.status === "done" && (r.newCount > 0 || r.updatedCount > 0)) setHistoryReloadTick((t) => t + 1);
                       });
