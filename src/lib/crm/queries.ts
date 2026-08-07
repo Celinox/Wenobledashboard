@@ -36,6 +36,7 @@ export type PipelineWithStages = {
     position: number;
     is_locked: boolean;
     default_probability: number | null;
+    stage_type: "normal" | "sales_entry" | "lost";
   }[];
 };
 
@@ -43,7 +44,7 @@ export async function getPipelinesWithStages(supabase: SupabaseClient, workspace
   const { data, error } = await supabase
     .from("pipelines")
     .select(
-      "id, name, position, is_locked, pipeline_stages(id, pipeline_id, name, position, is_locked, default_probability)"
+      "id, name, position, is_locked, pipeline_stages(id, pipeline_id, name, position, is_locked, default_probability, stage_type)"
     )
     .eq("workspace_id", workspaceId)
     .order("position", { ascending: true })
@@ -72,6 +73,7 @@ export async function getPipelinesWithStages(supabase: SupabaseClient, workspace
         ...s,
         is_locked: false,
         default_probability: null,
+        stage_type: "normal",
       })),
     };
   }) as PipelineWithStages[];
@@ -524,6 +526,14 @@ export async function getOpenDealsForOwner(
   );
 }
 
+// Nombre max d'identifiants injectés dans le filtre .or() ci-dessous — un
+// propriétaire avec beaucoup de prospects/affaires (import Pipedrive) peut
+// générer une URL de plusieurs dizaines de Ko, que Supabase rejette avec une
+// réponse vide (ni JSON ni erreur Postgres lisible, juste un corps vide).
+// On se limite donc aux entités les plus récemment créées — largement
+// suffisant puisqu'on ne veut au final que les 15 dernières activités.
+const RECENT_ACTIVITY_ENTITY_CAP = 150;
+
 export async function getRecentActivityForOwner(
   supabase: SupabaseClient,
   ownerId: string,
@@ -532,8 +542,20 @@ export async function getRecentActivityForOwner(
 ) {
   // Activité récente sur les affaires et prospects dont l'utilisateur est responsable.
   const [deals, prospects] = await Promise.all([
-    supabase.from("deals").select("id").eq("owner_id", ownerId).eq("workspace_id", workspaceId),
-    supabase.from("prospects").select("id").eq("owner_id", ownerId).eq("workspace_id", workspaceId),
+    supabase
+      .from("deals")
+      .select("id")
+      .eq("owner_id", ownerId)
+      .eq("workspace_id", workspaceId)
+      .order("created_at", { ascending: false })
+      .limit(RECENT_ACTIVITY_ENTITY_CAP),
+    supabase
+      .from("prospects")
+      .select("id")
+      .eq("owner_id", ownerId)
+      .eq("workspace_id", workspaceId)
+      .order("created_at", { ascending: false })
+      .limit(RECENT_ACTIVITY_ENTITY_CAP),
   ]);
 
   const dealIds = (deals.data ?? []).map((d) => d.id);

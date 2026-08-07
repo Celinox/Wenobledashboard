@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Archive, ArchiveRestore, Search, Trash2 } from "lucide-react";
 import { moveDealPosition, bulkArchiveDeals, bulkDeleteDeals, bulkUpdateDealsOwner } from "../actions";
+import { transferDealToSales } from "@/lib/crm/deal-lifecycle";
+import { MarkCrmLostDialog } from "@/components/crm/mark-crm-lost-dialog";
 import type { DealWithRelations, ProfileRow } from "@/lib/crm/queries";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -56,7 +58,13 @@ const statusLabels: Record<string, string> = {
   lost: "Perdue",
 };
 
-type Stage = { id: string; name: string; position: number; is_locked?: boolean };
+type Stage = {
+  id: string;
+  name: string;
+  position: number;
+  is_locked?: boolean;
+  stage_type?: "normal" | "sales_entry" | "lost";
+};
 type ProspectOption = {
   id: string;
   first_name: string;
@@ -103,6 +111,7 @@ export function KanbanBoard({
   const [isBulkPending, startBulkTransition] = useTransition();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [selectionEnabled, setSelectionEnabled] = useState(false);
+  const [lostDialogDealId, setLostDialogDealId] = useState<string | null>(null);
   const selection = useRowSelection();
 
   function handleBulkOwner(ownerId: string) {
@@ -237,6 +246,32 @@ export function KanbanBoard({
     const overId = String(over.id);
     const container = columns[overId] ? overId : findContainer(overId);
     if (!container) return;
+
+    // Le type métier de l'étape cible (§6) pilote le comportement du
+    // dépôt : jamais basé sur le nom de l'étape. Une étape "sales_entry"
+    // déclenche le transfert atomique existant, une étape "lost" ouvre la
+    // pop-up de motif obligatoire — dans les deux cas on annule le
+    // déplacement optimiste local, l'affaire quitte ce board via le rafraîchissement serveur.
+    const targetStage = stages.find((s) => s.id === container);
+    if (targetStage?.stage_type === "sales_entry") {
+      setColumns(groupByStage(deals, stages));
+      transferDealToSales(activeId).then((result) => {
+        if ("error" in result) {
+          toast.error(result.error);
+          return;
+        }
+        toast.success("Affaire transférée dans Vente.", {
+          action: { label: "Ouvrir dans Vente", onClick: () => router.push("/ventes") },
+        });
+        router.refresh();
+      });
+      return;
+    }
+    if (targetStage?.stage_type === "lost") {
+      setColumns(groupByStage(deals, stages));
+      setLostDialogDealId(activeId);
+      return;
+    }
 
     const items = columns[container];
     const oldIndex = items.findIndex((d) => d.id === activeId);
@@ -416,6 +451,18 @@ export function KanbanBoard({
         currentProfileId={currentProfileId}
         stages={stageOptions}
       />
+
+      {lostDialogDealId && (
+        <MarkCrmLostDialog
+          dealId={lostDialogDealId}
+          open={Boolean(lostDialogDealId)}
+          onOpenChange={(open) => !open && setLostDialogDealId(null)}
+          onDone={() => {
+            setLostDialogDealId(null);
+            router.refresh();
+          }}
+        />
+      )}
 
       <BulkActionBar count={selection.selectedArray.length} onClear={selection.clear}>
         <BulkOwnerButton profiles={profiles} onSelect={handleBulkOwner} disabled={isBulkPending} />

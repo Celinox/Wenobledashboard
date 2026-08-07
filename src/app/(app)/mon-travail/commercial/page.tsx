@@ -12,6 +12,13 @@ import {
 import { getAttentionReason } from "@/lib/crm/deal-attention";
 import { MonTravailView } from "./_components/mon-travail-view";
 
+// Même raisonnement que RECENT_ACTIVITY_ENTITY_CAP dans queries.ts : un
+// propriétaire avec beaucoup d'affaires ouvertes (import Pipedrive) peut
+// produire un filtre .in(deal_id, ...) assez long pour être rejeté par
+// Supabase ("Bad Request", corps non-JSON). On limite aux affaires les plus
+// proches de leur date de clôture — déjà l'ordre de openDeals.
+const OPEN_DEALS_ID_CAP = 200;
+
 async function loadMonTravailData(
   supabase: SupabaseClient,
   currentProfileId: string,
@@ -24,7 +31,7 @@ async function loadMonTravailData(
     getProfiles(supabase, workspaceId),
   ]);
 
-  const dealIds = openDeals.map((d) => d.id);
+  const dealIds = openDeals.slice(0, OPEN_DEALS_ID_CAP).map((d) => d.id);
   const [tasksForMyDeals, lastActivityByDeal] = await Promise.all([
     getTasksByDealIds(supabase, dealIds),
     getLastActivityDatesByDealIds(supabase, dealIds),
@@ -54,11 +61,26 @@ export default async function MonTravailPage() {
   let data: Awaited<ReturnType<typeof loadMonTravailData>>;
   try {
     data = await loadMonTravailData(supabase, currentProfileId, workspace.id);
-  } catch {
+  } catch (err) {
+    // Capture large : les erreurs Postgrest ont message/details/hint/code
+    // mais peuvent aussi arriver comme objet brut selon où elles sont levées
+    // — on affiche tout ce qui est exploitable plutôt que de deviner.
+    const raw = err as Record<string, unknown> & { message?: string; stack?: string };
+    const details = {
+      constructorName: err?.constructor?.name,
+      message: raw?.message,
+      code: raw?.code,
+      details: raw?.details,
+      hint: raw?.hint,
+      status: raw?.status,
+      stack: typeof raw?.stack === "string" ? raw.stack.split("\n").slice(0, 5).join("\n") : undefined,
+    };
     return (
       <div className="p-8 text-muted-foreground">
-        Cette page nécessite la mise à jour de la base de données (migration
-        0003_activity_notes_tasks.sql). Reviens une fois qu&apos;elle aura été appliquée.
+        <p>Cette page n&apos;a pas pu charger ses données.</p>
+        <pre className="mt-2 whitespace-pre-wrap rounded-md bg-destructive/10 p-3 font-mono text-xs text-destructive">
+          {JSON.stringify(details, null, 2)}
+        </pre>
       </div>
     );
   }

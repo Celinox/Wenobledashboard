@@ -94,7 +94,7 @@ export default async function AffairesPage({
         />
         <div className="flex items-center gap-2">
           <ImportDealsDialog pipelineId={activePipeline.id} stages={stages} />
-          <ManageStagesDialog pipelineId={activePipeline.id} stages={stages} />
+          <ManageStagesDialog pipelineId={activePipeline.id} />
         </div>
       </div>
 
