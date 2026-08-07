@@ -18,13 +18,6 @@ import type { ProfileRow } from "@/lib/crm/queries";
 import { SourceSelect } from "@/components/crm/source-select";
 import { ProspectPicker } from "./prospect-picker";
 
-type ProspectOption = {
-  id: string;
-  first_name: string;
-  last_name: string;
-  company: string | null;
-};
-
 type StageOption = { id: string; name: string; is_locked?: boolean };
 
 const statusLabels: Record<string, string> = {
@@ -42,8 +35,7 @@ const priorityLabels: Record<string, string> = {
 
 export function DealForm({
   action,
-  prospects,
-  onProspectCreated,
+  prospectLabel,
   profiles,
   currentProfileId,
   stages,
@@ -53,8 +45,7 @@ export function DealForm({
   onSuccess,
 }: {
   action: (formData: FormData) => Promise<{ error?: string }>;
-  prospects: ProspectOption[];
-  onProspectCreated: (prospect: ProspectOption) => void;
+  prospectLabel?: string;
   profiles: ProfileRow[];
   currentProfileId: string | null;
   stages: StageOption[];
@@ -113,10 +104,9 @@ export function DealForm({
         <Label>Prospect</Label>
         <input type="hidden" name="prospectId" value={prospectId} />
         <ProspectPicker
-          prospects={prospects}
           value={prospectId}
+          initialLabel={prospectLabel}
           onChange={setProspectId}
-          onProspectCreated={onProspectCreated}
           currentProfileId={currentProfileId}
         />
       </div>

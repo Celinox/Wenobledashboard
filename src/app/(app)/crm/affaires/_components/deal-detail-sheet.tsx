@@ -44,12 +44,6 @@ import { MarkSalesLostDialog } from "@/components/crm/mark-sales-lost-dialog";
 import { getDealsSummaryForProspect } from "@/lib/crm/queries";
 import { getNotePreviewText } from "@/lib/crm/rich-text";
 
-type ProspectOption = {
-  id: string;
-  first_name: string;
-  last_name: string;
-  company: string | null;
-};
 type StageOption = { id: string; name: string; is_locked?: boolean };
 
 const statusLabel: Record<string, string> = {
@@ -62,8 +56,6 @@ export function DealDetailSheet({
   deal,
   open,
   onOpenChange,
-  prospects,
-  onProspectCreated,
   profiles,
   currentProfileId,
   stages,
@@ -71,8 +63,6 @@ export function DealDetailSheet({
   deal: DealWithRelations | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  prospects: ProspectOption[];
-  onProspectCreated: (prospect: ProspectOption) => void;
   profiles: ProfileRow[];
   currentProfileId: string | null;
   stages: StageOption[];
@@ -351,8 +341,7 @@ export function DealDetailSheet({
               <DealForm
                 action={updateDeal}
                 dealId={deal.id}
-                prospects={prospects}
-                onProspectCreated={onProspectCreated}
+                prospectLabel={deal.prospect ? `${deal.prospect.first_name} ${deal.prospect.last_name}` : undefined}
                 profiles={profiles}
                 currentProfileId={currentProfileId}
                 stages={stages}

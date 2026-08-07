@@ -36,13 +36,6 @@ import {
   matchesOwnerFilter,
 } from "@/components/crm/owner-filter";
 
-type ProspectOption = {
-  id: string;
-  first_name: string;
-  last_name: string;
-  company: string | null;
-};
-
 function groupByStage(deals: SalesDeal[], stages: SalesStage[]) {
   const groups: Record<string, SalesDeal[]> = {};
   for (const stage of stages) groups[stage.id] = [];
@@ -58,7 +51,6 @@ export function SalesKanbanBoard({
   profiles,
   currentProfileId,
   highlightStageName,
-  prospects,
   nextTaskByDeal,
   openDealId,
 }: {
@@ -67,7 +59,6 @@ export function SalesKanbanBoard({
   profiles: ProfileRow[];
   currentProfileId: string | null;
   highlightStageName?: string;
-  prospects: ProspectOption[];
   nextTaskByDeal?: Record<string, NextTaskInfo>;
   openDealId?: string | null;
 }) {
@@ -79,7 +70,6 @@ export function SalesKanbanBoard({
   );
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
   const [pendingSourceMove, setPendingSourceMove] = useState<PendingSourceMove | null>(null);
-  const [prospectsState, setProspectsState] = useState(prospects);
   const [search, setSearch] = useState("");
   const [ownerFilter, setOwnerFilter] = useState(OWNER_FILTER_ALL);
 
@@ -124,8 +114,7 @@ export function SalesKanbanBoard({
   // ouverte restent figés sur les données d'avant la mutation (édition, transfert...).
   useEffect(() => {
     setColumns(groupByStage(deals, stages));
-    setProspectsState(prospects);
-  }, [deals, stages, prospects]);
+  }, [deals, stages]);
 
   useEffect(() => {
     setSelectedDeal((prev) => (prev ? (deals.find((d) => d.id === prev.id) ?? null) : prev));
@@ -323,8 +312,6 @@ export function SalesKanbanBoard({
         deal={selectedDeal}
         open={selectedDeal !== null}
         onOpenChange={(open) => !open && setSelectedDeal(null)}
-        prospects={prospectsState}
-        onProspectCreated={(p) => setProspectsState((prev) => [...prev, p])}
         profiles={profiles}
         currentProfileId={currentProfileId}
         stages={stageOptions}

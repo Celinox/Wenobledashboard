@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { createProspect } from "../../prospects/actions";
+import { createProspect, searchProspects } from "../../prospects/actions";
 
 type ProspectOption = {
   id: string;
@@ -29,35 +29,72 @@ type ProspectOption = {
   company: string | null;
 };
 
+// Recherche débouncée côté serveur (searchProspects) au lieu de filtrer une
+// liste complète passée en props — un workspace avec des milliers de
+// prospects (import Pipedrive) ne doit jamais tout charger juste pour ce
+// combobox. `initialLabel` permet d'afficher le prospect déjà sélectionné
+// (fiche affaire existante) sans avoir à le rechercher.
 export function ProspectPicker({
-  prospects,
   value,
+  initialLabel,
   onChange,
-  onProspectCreated,
   currentProfileId,
 }: {
-  prospects: ProspectOption[];
   value?: string;
-  onChange: (id: string) => void;
-  onProspectCreated: (prospect: ProspectOption) => void;
+  initialLabel?: string;
+  onChange: (id: string, label: string) => void;
   currentProfileId: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"list" | "create">("list");
   const [search, setSearch] = useState("");
+  const [results, setResults] = useState<ProspectOption[]>([]);
+  const [selectedLabel, setSelectedLabel] = useState(initialLabel ?? "");
+  const [isSearching, setIsSearching] = useState(false);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [company, setCompany] = useState("");
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
 
-  const selected = prospects.find((p) => p.id === value);
+  useEffect(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (!search.trim()) {
+      setResults([]);
+      setIsSearching(false);
+      return;
+    }
+    setIsSearching(true);
+    const requestId = ++requestIdRef.current;
+    debounceRef.current = setTimeout(async () => {
+      const result = await searchProspects(search);
+      if (requestId !== requestIdRef.current) return; // réponse obsolète (recherche déjà changée)
+      setIsSearching(false);
+      if ("error" in result) {
+        toast.error(result.error);
+        return;
+      }
+      setResults(result.prospects);
+    }, 300);
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [search]);
 
   function resetCreateForm() {
     setMode("list");
     setFirstName("");
     setLastName("");
     setCompany("");
+  }
+
+  function selectProspect(prospect: ProspectOption) {
+    const label = `${prospect.first_name} ${prospect.last_name}`;
+    onChange(prospect.id, label);
+    setSelectedLabel(label);
+    setOpen(false);
   }
 
   function handleCreate() {
@@ -85,15 +122,13 @@ export function ProspectPicker({
 
       toast.success("Prospect créé");
       router.refresh();
-      onProspectCreated({
+      selectProspect({
         id: result.prospectId!,
         first_name: firstName.trim(),
         last_name: lastName.trim(),
         company: company.trim() || null,
       });
-      onChange(result.prospectId!);
       resetCreateForm();
-      setOpen(false);
     });
   }
 
@@ -102,7 +137,10 @@ export function ProspectPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) resetCreateForm();
+        if (!next) {
+          resetCreateForm();
+          setSearch("");
+        }
       }}
     >
       <PopoverTrigger
@@ -112,44 +150,49 @@ export function ProspectPicker({
             variant="outline"
             className="w-full justify-between font-normal"
           >
-            {selected
-              ? `${selected.first_name} ${selected.last_name}`
-              : "Choisir un prospect"}
+            {selectedLabel || "Choisir un prospect"}
             <ChevronsUpDown className="size-4 opacity-50" />
           </Button>
         }
       />
       <PopoverContent className="w-(--anchor-width) p-0" align="start">
         {mode === "list" ? (
-          <Command>
+          <Command shouldFilter={false}>
             <CommandInput
               placeholder="Rechercher un prospect..."
               value={search}
               onValueChange={setSearch}
             />
             <CommandList>
-              <CommandEmpty>Aucun prospect trouvé.</CommandEmpty>
-              <CommandGroup>
-                {prospects.map((prospect) => (
-                  <CommandItem
-                    key={prospect.id}
-                    value={`${prospect.first_name} ${prospect.last_name} ${prospect.company ?? ""}`}
-                    onSelect={() => {
-                      onChange(prospect.id);
-                      setOpen(false);
-                    }}
-                  >
-                    <Check
-                      className={cn(
-                        "size-4",
-                        value === prospect.id ? "opacity-100" : "opacity-0"
-                      )}
-                    />
-                    {prospect.first_name} {prospect.last_name}
-                    {prospect.company ? ` — ${prospect.company}` : ""}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+              {isSearching ? (
+                <div className="flex items-center justify-center py-4 text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                </div>
+              ) : (
+                <>
+                  <CommandEmpty>
+                    {search.trim() ? "Aucun prospect trouvé." : "Tape pour rechercher un prospect."}
+                  </CommandEmpty>
+                  <CommandGroup>
+                    {results.map((prospect) => (
+                      <CommandItem
+                        key={prospect.id}
+                        value={prospect.id}
+                        onSelect={() => selectProspect(prospect)}
+                      >
+                        <Check
+                          className={cn(
+                            "size-4",
+                            value === prospect.id ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        {prospect.first_name} {prospect.last_name}
+                        {prospect.company ? ` — ${prospect.company}` : ""}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </>
+              )}
             </CommandList>
             <div className="border-t border-border p-1">
               <Button

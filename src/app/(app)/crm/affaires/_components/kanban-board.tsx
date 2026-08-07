@@ -65,13 +65,6 @@ type Stage = {
   is_locked?: boolean;
   stage_type?: "normal" | "sales_entry" | "lost";
 };
-type ProspectOption = {
-  id: string;
-  first_name: string;
-  last_name: string;
-  company: string | null;
-};
-
 function groupByStage(deals: DealWithRelations[], stages: Stage[]) {
   const groups: Record<string, DealWithRelations[]> = {};
   for (const stage of stages) groups[stage.id] = [];
@@ -84,7 +77,6 @@ function groupByStage(deals: DealWithRelations[], stages: Stage[]) {
 export function KanbanBoard({
   stages,
   deals,
-  prospects,
   profiles,
   currentProfileId,
   nextTaskByDeal,
@@ -92,7 +84,6 @@ export function KanbanBoard({
 }: {
   stages: Stage[];
   deals: DealWithRelations[];
-  prospects: ProspectOption[];
   profiles: ProfileRow[];
   currentProfileId: string | null;
   nextTaskByDeal?: Record<string, NextTaskInfo>;
@@ -103,7 +94,6 @@ export function KanbanBoard({
     () => deals.find((d) => d.id === openDealId) ?? null
   );
   const [activeDeal, setActiveDeal] = useState<DealWithRelations | null>(null);
-  const [prospectsState, setProspectsState] = useState(prospects);
   const [search, setSearch] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -168,8 +158,7 @@ export function KanbanBoard({
   // la fiche ouverte continueraient d'afficher les données d'avant la mutation.
   useEffect(() => {
     setColumns(groupByStage(deals, stages));
-    setProspectsState(prospects);
-  }, [deals, stages, prospects]);
+  }, [deals, stages]);
 
   useEffect(() => {
     setSelectedDeal((prev) => (prev ? (deals.find((d) => d.id === prev.id) ?? null) : prev));
@@ -423,8 +412,6 @@ export function KanbanBoard({
               stageName={stage.name}
               deals={(columns[stage.id] ?? []).filter(matchesFilters)}
               stageOptions={stageOptions}
-              prospects={prospectsState}
-              onProspectCreated={(p) => setProspectsState((prev) => [...prev, p])}
               profiles={profiles}
               currentProfileId={currentProfileId}
               nextTaskByDeal={nextTaskByDeal}
@@ -445,8 +432,6 @@ export function KanbanBoard({
         deal={selectedDeal}
         open={selectedDeal !== null}
         onOpenChange={(open) => !open && setSelectedDeal(null)}
-        prospects={prospectsState}
-        onProspectCreated={(p) => setProspectsState((prev) => [...prev, p])}
         profiles={profiles}
         currentProfileId={currentProfileId}
         stages={stageOptions}

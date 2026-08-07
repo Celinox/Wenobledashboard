@@ -34,7 +34,6 @@ export default async function AbonnementsPage() {
           </p>
         </div>
         <CreateSubscriptionSheet
-          prospects={prospectOptions}
           profiles={profiles}
           currentProfileId={currentProfileId}
         />
@@ -47,7 +46,6 @@ export default async function AbonnementsPage() {
           description="Le MRR apparaîtra lorsque des abonnements actifs seront enregistrés."
           action={
             <CreateSubscriptionSheet
-              prospects={prospectOptions}
               profiles={profiles}
               currentProfileId={currentProfileId}
             />

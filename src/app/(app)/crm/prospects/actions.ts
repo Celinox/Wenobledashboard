@@ -30,6 +30,27 @@ function prospectFieldsFromForm(formData: FormData) {
   };
 }
 
+// Recherche serveur pour le ProspectPicker (fiche affaire) — remplace le
+// chargement de la totalité des prospects du workspace (5597 lignes vues en
+// production) sur CHAQUE affichage du Kanban, alors qu'il ne sert qu'à cette
+// recherche ponctuelle. Plafonné à 20 résultats, jamais utilisé pour lister.
+export async function searchProspects(query: string) {
+  const { supabase, workspace } = await requireActiveWorkspace();
+  const trimmed = query.trim();
+  if (!trimmed) return { success: true, prospects: [] };
+
+  const { data, error } = await supabase
+    .from("prospects")
+    .select("id, first_name, last_name, company")
+    .eq("workspace_id", workspace.id)
+    .or(`first_name.ilike.%${trimmed}%,last_name.ilike.%${trimmed}%,company.ilike.%${trimmed}%`)
+    .order("first_name", { ascending: true })
+    .limit(20);
+
+  if (error) return { error: error.message };
+  return { success: true, prospects: data ?? [] };
+}
+
 export async function createProspect(formData: FormData) {
   const fields = prospectFieldsFromForm(formData);
   if (!fields.first_name || !fields.last_name || !fields.owner_id) {

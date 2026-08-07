@@ -4,7 +4,6 @@ import { requireActiveWorkspace } from "@/lib/workspace/session";
 import {
   getProfiles,
   getCurrentProfileId,
-  getProspects,
   getTasksByDealIds,
 } from "@/lib/crm/queries";
 import { getNextTaskForDeal, groupTasksByDeal } from "@/lib/crm/deal-attention";
@@ -34,19 +33,11 @@ export default async function VentesPage({
     );
   }
 
-  const [deals, profiles, currentProfileId, prospects] = await Promise.all([
+  const [deals, profiles, currentProfileId] = await Promise.all([
     getSalesDealsByStageIds(supabase, pipeline.stages.map((s) => s.id)),
     getProfiles(supabase, workspace.id),
     getCurrentProfileId(supabase),
-    getProspects(supabase, workspace.id),
   ]);
-
-  const prospectOptions = prospects.map((p) => ({
-    id: p.id,
-    first_name: p.first_name,
-    last_name: p.last_name,
-    company: p.company,
-  }));
 
   // Les affaires clôturées (gagnées/perdues) ne restent jamais affichées sur
   // le Kanban Vente actif — colonnes Gagné/Perdu retirées de la vue active,
@@ -100,7 +91,6 @@ export default async function VentesPage({
           profiles={profiles}
           currentProfileId={currentProfileId}
           highlightStageName={stageFilter}
-          prospects={prospectOptions}
           nextTaskByDeal={nextTaskByDeal}
           openDealId={openDealId ?? null}
         />

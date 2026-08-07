@@ -14,26 +14,16 @@ import type { ProfileRow } from "@/lib/crm/queries";
 import { createDeal } from "../actions";
 import { DealForm } from "./deal-form";
 
-type ProspectOption = {
-  id: string;
-  first_name: string;
-  last_name: string;
-  company: string | null;
-};
 type StageOption = { id: string; name: string };
 
 export function CreateDealDialog({
   stageId,
   stages,
-  prospects,
-  onProspectCreated,
   profiles,
   currentProfileId,
 }: {
   stageId: string;
   stages: StageOption[];
-  prospects: ProspectOption[];
-  onProspectCreated: (prospect: ProspectOption) => void;
   profiles: ProfileRow[];
   currentProfileId: string | null;
 }) {
@@ -55,8 +45,6 @@ export function CreateDealDialog({
         </DialogHeader>
         <DealForm
           action={createDeal}
-          prospects={prospects}
-          onProspectCreated={onProspectCreated}
           profiles={profiles}
           currentProfileId={currentProfileId}
           stages={stages}

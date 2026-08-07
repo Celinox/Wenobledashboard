@@ -38,7 +38,6 @@ export default async function PaiementsPage() {
         <div className="flex items-center gap-2">
           <RecordPaymentDialog prospects={prospectOptions} plans={plans} />
           <CreatePaymentPlanSheet
-            prospects={prospectOptions}
             profiles={profiles}
             subscriptions={subscriptions}
             currentProfileId={user.id}

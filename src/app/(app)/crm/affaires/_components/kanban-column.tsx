@@ -10,12 +10,6 @@ import { SortableDealCard } from "./sortable-deal-card";
 import type { NextTaskInfo } from "./deal-card";
 import { CreateDealDialog } from "./create-deal-dialog";
 
-type ProspectOption = {
-  id: string;
-  first_name: string;
-  last_name: string;
-  company: string | null;
-};
 type StageOption = { id: string; name: string };
 
 export function KanbanColumn({
@@ -23,8 +17,6 @@ export function KanbanColumn({
   stageName,
   deals,
   stageOptions,
-  prospects,
-  onProspectCreated,
   profiles,
   currentProfileId,
   onDealClick,
@@ -37,8 +29,6 @@ export function KanbanColumn({
   stageName: string;
   deals: DealWithRelations[];
   stageOptions: StageOption[];
-  prospects: ProspectOption[];
-  onProspectCreated: (prospect: ProspectOption) => void;
   profiles: ProfileRow[];
   currentProfileId: string | null;
   onDealClick: (deal: DealWithRelations) => void;
@@ -88,8 +78,6 @@ export function KanbanColumn({
         <CreateDealDialog
           stageId={stageId}
           stages={stageOptions}
-          prospects={prospects}
-          onProspectCreated={onProspectCreated}
           profiles={profiles}
           currentProfileId={currentProfileId}
         />

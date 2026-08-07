@@ -25,16 +25,12 @@ import { computeDepositAmount, splitIntoInstallments, buildInstallmentSchedule }
 import { FREQUENCY_LABELS, type DepositType, type SubscriptionFrequency } from "@/lib/admin/types";
 import { addMonths, todayIso } from "@/lib/admin/dates";
 
-type ProspectOption = { id: string; first_name: string; last_name: string; company: string | null };
-
 const STEP_LABELS = ["Client", "Conditions", "Facturation", "Vérification"];
 
 export function CreateSubscriptionSheet({
-  prospects,
   profiles,
   currentProfileId,
 }: {
-  prospects: ProspectOption[];
   profiles: ProfileRow[];
   currentProfileId: string | null;
 }) {
@@ -43,8 +39,8 @@ export function CreateSubscriptionSheet({
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
-  const [prospectsState, setProspectsState] = useState(prospects);
   const [prospectId, setProspectId] = useState("");
+  const [prospectLabel, setProspectLabel] = useState("");
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [frequency, setFrequency] = useState<SubscriptionFrequency>("monthly");
@@ -182,12 +178,10 @@ export function CreateSubscriptionSheet({
             <div className="space-y-1.5">
               <Label>Client</Label>
               <ProspectPicker
-                prospects={prospectsState}
                 value={prospectId}
-                onChange={setProspectId}
-                onProspectCreated={(p) => {
-                  setProspectsState((prev) => [...prev, p]);
-                  setProspectId(p.id);
+                onChange={(id, label) => {
+                  setProspectId(id);
+                  setProspectLabel(label);
                 }}
                 currentProfileId={currentProfileId}
               />
@@ -374,7 +368,7 @@ export function CreateSubscriptionSheet({
                 </div>
               </div>
               <ul className="space-y-1 text-sm text-muted-foreground">
-                <li>Client : {prospectsState.find((p) => p.id === prospectId)?.first_name} {prospectsState.find((p) => p.id === prospectId)?.last_name}</li>
+                <li>Client : {prospectLabel}</li>
                 <li>Abonnement : {name}</li>
                 <li>Du {startDate} {endDate ? `au ${endDate}` : "(sans date de fin)"}</li>
                 {totalContractual != null && <li>Montant total contractuel estimé : {totalContractual} {currency}</li>}

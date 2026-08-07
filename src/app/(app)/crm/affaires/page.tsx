@@ -4,7 +4,6 @@ import {
   getPipelinesWithStages,
   getDealsByStageIds,
   getProfiles,
-  getProspects,
   getCurrentProfileId,
   getTasksByDealIds,
 } from "@/lib/crm/queries";
@@ -63,10 +62,9 @@ export default async function AffairesPage({
     (a, b) => a.position - b.position
   );
 
-  const [dealsRaw, profiles, prospects, currentProfileId] = await Promise.all([
+  const [dealsRaw, profiles, currentProfileId] = await Promise.all([
     getDealsByStageIds(supabase, stages.map((s) => s.id)),
     getProfiles(supabase, workspace.id),
-    getProspects(supabase, workspace.id),
     getCurrentProfileId(supabase),
   ]);
   // Les affaires clôturées (perdues, ou gagnées hors transfert Vente —
@@ -109,7 +107,6 @@ export default async function AffairesPage({
           <KanbanBoard
             stages={stages}
             deals={deals}
-            prospects={prospects}
             profiles={profiles}
             currentProfileId={currentProfileId}
             nextTaskByDeal={nextTaskByDeal}

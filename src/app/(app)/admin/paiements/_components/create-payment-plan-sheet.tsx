@@ -23,8 +23,6 @@ import { buildInstallmentSchedule } from "@/lib/admin/payments";
 import { addMonths, todayIso } from "@/lib/admin/dates";
 import { DEPOSIT_TYPE_LABELS, INSTALLMENT_TYPE_LABELS, type DepositType, type Subscription } from "@/lib/admin/types";
 
-type ProspectOption = { id: string; first_name: string; last_name: string; company: string | null };
-
 const STEP_LABELS = ["Client", "Montant", "Échéancier", "Vérification"];
 const FREQUENCIES = [
   { value: "1", label: "Mensuelle" },
@@ -34,12 +32,10 @@ const FREQUENCIES = [
 ];
 
 export function CreatePaymentPlanSheet({
-  prospects,
   profiles,
   subscriptions,
   currentProfileId,
 }: {
-  prospects: ProspectOption[];
   profiles: ProfileRow[];
   subscriptions: Subscription[];
   currentProfileId: string | null;
@@ -49,8 +45,8 @@ export function CreatePaymentPlanSheet({
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
-  const [prospectsState, setProspectsState] = useState(prospects);
   const [prospectId, setProspectId] = useState("");
+  const [prospectLabel, setProspectLabel] = useState("");
   const [subscriptionId, setSubscriptionId] = useState("");
   const [totalAmount, setTotalAmount] = useState("");
   const [currency, setCurrency] = useState("EUR");
@@ -174,12 +170,10 @@ export function CreatePaymentPlanSheet({
               <div className="space-y-1.5">
                 <Label>Client</Label>
                 <ProspectPicker
-                  prospects={prospectsState}
                   value={prospectId}
-                  onChange={setProspectId}
-                  onProspectCreated={(p) => {
-                    setProspectsState((prev) => [...prev, p]);
-                    setProspectId(p.id);
+                  onChange={(id, label) => {
+                    setProspectId(id);
+                    setProspectLabel(label);
                   }}
                   currentProfileId={currentProfileId}
                 />
@@ -410,10 +404,7 @@ export function CreatePaymentPlanSheet({
             <div className="space-y-3">
               <p className="text-sm font-medium">Récapitulatif</p>
               <ul className="space-y-1 text-sm text-muted-foreground">
-                <li>
-                  Client : {prospectsState.find((p) => p.id === prospectId)?.first_name}{" "}
-                  {prospectsState.find((p) => p.id === prospectId)?.last_name}
-                </li>
+                <li>Client : {prospectLabel}</li>
                 <li>
                   Montant total : {amountNumber} {currency}
                 </li>
