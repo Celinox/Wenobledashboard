@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { CheckCircle2, XCircle } from "lucide-react";
@@ -42,6 +42,8 @@ import { ReopenCrmDealDialog } from "@/components/crm/reopen-crm-deal-dialog";
 import { MarkSalesWonDialog } from "@/components/crm/mark-sales-won-dialog";
 import { MarkSalesLostDialog } from "@/components/crm/mark-sales-lost-dialog";
 import { getDealsSummaryForProspect } from "@/lib/crm/queries";
+import { FirefliesSearchButton } from "../../prospects/_components/fireflies-search-button";
+import { autoSyncFirefliesForProspect } from "@/lib/crm/fireflies-search";
 import { getNotePreviewText } from "@/lib/crm/rich-text";
 
 type StageOption = { id: string; name: string; is_locked?: boolean };
@@ -84,6 +86,15 @@ export function DealDetailSheet({
   const [salesWonOpen, setSalesWonOpen] = useState(false);
   const [salesLostOpen, setSalesLostOpen] = useState(false);
   const [transferring, setTransferring] = useState(false);
+  // Synchro Fireflies — même service que la fiche Prospect (§ le lien
+  // Affaire → Prospect est obligatoire en base, deals.prospect_id NOT NULL,
+  // donc l'auto-sync d'une affaire est simplement celle de son prospect :
+  // pas besoin d'un second service, juste du même appel avec cet id).
+  const [firefliesStatus, setFirefliesStatus] = useState<
+    "idle" | "syncing" | "done" | "error" | "not_connected" | "no_email"
+  >("idle");
+  const [firefliesErrorMessage, setFirefliesErrorMessage] = useState<string | null>(null);
+  const syncedProspectIdRef = useRef<string | null>(null);
 
   // Chargement en deux temps (§29 optimisation) : l'onglet "Aperçu" (actif
   // par défaut) n'a besoin que des notes (bandeau épinglé) et des tâches
@@ -168,6 +179,36 @@ export function DealDetailSheet({
     refetchCore(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, deal?.id]);
+
+  useEffect(() => {
+    if (!open || !deal?.prospect) return;
+    const prospectId = deal.prospect.id;
+    // Ouverture réelle de la fiche uniquement, une seule fois par prospect —
+    // même garde-fou que la fiche Prospect (jamais au survol/prefetch/
+    // changement d'onglet interne, jamais deux fois en Strict Mode).
+    if (syncedProspectIdRef.current === prospectId) return;
+    syncedProspectIdRef.current = prospectId;
+
+    setFirefliesStatus("syncing");
+    autoSyncFirefliesForProspect(prospectId).then((result) => {
+      if (result.status === "skipped_fresh" || result.status === "done") {
+        setFirefliesStatus("done");
+        if (result.status === "done" && (result.newCount > 0 || result.updatedCount > 0) && historyLoaded) {
+          refetchHistory();
+        }
+      } else if (result.status === "skipped_no_email") {
+        setFirefliesStatus("no_email");
+      } else if (result.status === "skipped_not_connected") {
+        setFirefliesStatus("not_connected");
+      } else {
+        const message = "message" in result ? result.message : null;
+        if (message) console.error("Fireflies auto-sync:", message);
+        setFirefliesErrorMessage(message);
+        setFirefliesStatus("error");
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, deal?.prospect?.id]);
 
   function handleTabChange(tab: string) {
     setActiveTab(tab);
@@ -425,6 +466,46 @@ export function DealDetailSheet({
                       showList={false}
                     />
                   </div>
+                  {deal.prospect && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FirefliesSearchButton
+                        prospectId={deal.prospect.id}
+                        hasEmail={Boolean(deal.prospect.email)}
+                        onResolved={(ok) => {
+                          setFirefliesErrorMessage(null);
+                          if (ok) setFirefliesStatus("done");
+                        }}
+                      />
+                      {firefliesStatus === "syncing" && <p className="text-xs text-muted-foreground">Mise à jour des échanges…</p>}
+                      {firefliesStatus === "done" && <p className="text-xs text-muted-foreground">Échanges à jour</p>}
+                      {firefliesStatus === "not_connected" && (
+                        <p className="text-xs text-muted-foreground">Connexion Fireflies à réactiver (Paramètres &gt; Connexions).</p>
+                      )}
+                      {firefliesStatus === "error" && (
+                        <p className="text-xs text-muted-foreground">
+                          {firefliesErrorMessage?.includes("migration")
+                            ? firefliesErrorMessage
+                            : "La dernière mise à jour automatique a échoué. Les données existantes restent disponibles."}{" "}
+                          <button
+                            type="button"
+                            className="underline"
+                            onClick={() => {
+                              if (!deal.prospect) return;
+                              syncedProspectIdRef.current = null;
+                              setFirefliesStatus("syncing");
+                              autoSyncFirefliesForProspect(deal.prospect.id, { force: true }).then((r) => {
+                                setFirefliesErrorMessage("message" in r ? r.message : null);
+                                setFirefliesStatus(r.status === "error" ? "error" : r.status === "skipped_not_connected" ? "not_connected" : "done");
+                                if (r.status === "done" && (r.newCount > 0 || r.updatedCount > 0)) refetchHistory();
+                              });
+                            }}
+                          >
+                            Réessayer
+                          </button>
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <HistorySection
                     prospectId={deal.prospect?.id}
                     deals={prospectDeals}
