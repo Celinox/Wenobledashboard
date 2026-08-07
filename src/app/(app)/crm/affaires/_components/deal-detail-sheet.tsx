@@ -75,6 +75,9 @@ export function DealDetailSheet({
   const [tasks, setTasks] = useState<Task[]>([]);
   const [prospectDeals, setProspectDeals] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState("apercu");
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [confirmWinOpen, setConfirmWinOpen] = useState(false);
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
   const [reopenDialogOpen, setReopenDialogOpen] = useState(false);
@@ -82,10 +85,45 @@ export function DealDetailSheet({
   const [salesLostOpen, setSalesLostOpen] = useState(false);
   const [transferring, setTransferring] = useState(false);
 
-  const refetch = useCallback(
+  // Chargement en deux temps (§29 optimisation) : l'onglet "Aperçu" (actif
+  // par défaut) n'a besoin que des notes (bandeau épinglé) et des tâches
+  // (prochaine action) — activités, commentaires et le résumé des affaires
+  // du prospect ne sont chargés qu'à l'ouverture réelle de l'onglet
+  // "Historique", pour ne pas payer ce coût à chaque ouverture de fiche.
+  const refetchCore = useCallback(
     (showLoading = false) => {
       if (!deal) return;
       if (showLoading) setLoading(true);
+      const supabase = createClient();
+
+      Promise.all([
+        supabase
+          .from("notes")
+          .select("id, entity_type, entity_id, content, pinned, created_at, updated_at, author:profiles(id, full_name, email)")
+          .eq("entity_type", "deal")
+          .eq("entity_id", deal.id)
+          .order("pinned", { ascending: false })
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("tasks")
+          .select(
+            "id, title, description, type, status, priority, due_date, due_time, reminder, deal_id, prospect_id, created_at, completed_at, assignee:profiles!tasks_assignee_id_fkey(id, full_name, email), deal:deals(id, name), prospect:prospects(id, first_name, last_name)"
+          )
+          .eq("deal_id", deal.id)
+          .order("due_date", { ascending: true, nullsFirst: false }),
+      ]).then(([notesRes, tasksRes]) => {
+        setNotes((notesRes.data as unknown as Note[]) ?? []);
+        setTasks((tasksRes.data as unknown as Task[]) ?? []);
+        setLoading(false);
+      });
+    },
+    [deal]
+  );
+
+  const refetchHistory = useCallback(
+    (showLoading = false) => {
+      if (!deal) return;
+      if (showLoading) setHistoryLoading(true);
       const supabase = createClient();
 
       Promise.all([
@@ -96,48 +134,45 @@ export function DealDetailSheet({
           .eq("entity_id", deal.id)
           .order("created_at", { ascending: false }),
         supabase
-          .from("notes")
-          .select("id, entity_type, entity_id, content, pinned, created_at, updated_at, author:profiles(id, full_name, email)")
-          .eq("entity_type", "deal")
-          .eq("entity_id", deal.id)
-          .order("pinned", { ascending: false })
-          .order("created_at", { ascending: false }),
-        supabase
           .from("comments")
           .select("id, entity_type, entity_id, content, mentioned_user_ids, created_at, updated_at, author:profiles(id, full_name, email)")
           .eq("entity_type", "deal")
           .eq("entity_id", deal.id)
           .order("created_at", { ascending: true }),
-        supabase
-          .from("tasks")
-          .select(
-            "id, title, description, type, status, priority, due_date, due_time, reminder, deal_id, prospect_id, created_at, completed_at, assignee:profiles!tasks_assignee_id_fkey(id, full_name, email), deal:deals(id, name), prospect:prospects(id, first_name, last_name)"
-          )
-          .eq("deal_id", deal.id)
-          .order("due_date", { ascending: true, nullsFirst: false }),
-      ]).then(([activitiesRes, notesRes, commentsRes, tasksRes]) => {
+        deal.prospect?.id
+          ? getDealsSummaryForProspect(supabase, deal.prospect.id)
+          : Promise.resolve([]),
+      ]).then(([activitiesRes, commentsRes, dealsSummary]) => {
         setActivities((activitiesRes.data as unknown as Activity[]) ?? []);
-        setNotes((notesRes.data as unknown as Note[]) ?? []);
         setComments((commentsRes.data as unknown as Comment[]) ?? []);
-        setTasks((tasksRes.data as unknown as Task[]) ?? []);
-        setLoading(false);
+        setProspectDeals(dealsSummary);
+        setHistoryLoading(false);
+        setHistoryLoaded(true);
       });
     },
     [deal]
   );
 
+  const refetch = useCallback(
+    (showLoading = false) => {
+      refetchCore(showLoading);
+      if (historyLoaded) refetchHistory(showLoading);
+    },
+    [refetchCore, refetchHistory, historyLoaded]
+  );
+
   useEffect(() => {
     if (!open || !deal) return;
-    refetch(true);
+    setActiveTab("apercu");
+    setHistoryLoaded(false);
+    refetchCore(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, deal?.id]);
 
-  useEffect(() => {
-    if (!open || !deal?.prospect?.id) return;
-    const supabase = createClient();
-    getDealsSummaryForProspect(supabase, deal.prospect.id).then(setProspectDeals);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, deal?.prospect?.id]);
+  function handleTabChange(tab: string) {
+    setActiveTab(tab);
+    if (tab === "historique" && !historyLoaded) refetchHistory(true);
+  }
 
   if (!deal) return null;
 
@@ -318,7 +353,7 @@ export function DealDetailSheet({
         </SheetHeader>
 
         <div className="px-4 pb-6">
-          <Tabs defaultValue="apercu">
+          <Tabs value={activeTab} onValueChange={handleTabChange}>
             <TabsList>
               <TabsTrigger value="apercu">Aperçu</TabsTrigger>
               <TabsTrigger value="historique">Historique</TabsTrigger>
@@ -365,7 +400,7 @@ export function DealDetailSheet({
             </TabsContent>
 
             <TabsContent value="historique" className="space-y-4 pt-4">
-              {loading ? (
+              {historyLoading || !historyLoaded ? (
                 <p className="text-sm text-muted-foreground">Chargement...</p>
               ) : (
                 <>

@@ -38,6 +38,22 @@ function fractionalPositions(count: number) {
   return Array.from({ length: count }, (_, i) => i);
 }
 
+const MIGRATION_REQUIRED_ERROR =
+  "Cette fonctionnalité nécessite la migration 0044_pipeline_management.sql — applique-la dans le SQL Editor Supabase puis réessaie.";
+
+// Toutes les actions de ce fichier dépendent de colonnes/table ajoutées par
+// 0044 (is_default, is_archived, stage_type, color, crm_pipeline_audit_logs,
+// delete_stage_with_reassignment). Tant que la migration n'est pas appliquée,
+// Postgrest renvoie "colonne/table inexistante" (42703/42P01) — on traduit
+// ça en message actionnable au lieu de laisser planter le dialog avec
+// l'erreur SQL brute.
+function friendlyError(error: { code?: string; message: string }) {
+  if (error.code === "42703" || error.code === "42P01") {
+    return MIGRATION_REQUIRED_ERROR;
+  }
+  return error.message;
+}
+
 // ---------- Lecture (pour les dialogs de configuration) ----------
 
 export async function getPipelinesOverview() {
@@ -48,7 +64,7 @@ export async function getPipelinesOverview() {
     .select("id, name, position, is_locked, is_default, is_archived, pipeline_stages(id)")
     .eq("workspace_id", workspace.id)
     .order("position", { ascending: true });
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   const { data: counts } = await supabase
     .from("deals")
@@ -87,7 +103,7 @@ export async function getStagesOverview(pipelineId: string) {
     .eq("pipeline_id", pipelineId)
     .eq("workspace_id", workspace.id)
     .order("position", { ascending: true });
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   const { data: counts } = await supabase.from("deals").select("stage_id").in(
     "stage_id",
@@ -178,7 +194,7 @@ export async function duplicatePipeline(pipelineId: string) {
     })
     .select("id")
     .single();
-  if (insertError || !newPipeline) return { error: insertError?.message ?? "Échec de la duplication." };
+  if (insertError || !newPipeline) return { error: insertError ? friendlyError(insertError) : "Échec de la duplication." };
 
   const stages = (source.pipeline_stages as Array<{ name: string; position: number; stage_type: string; color: string | null }>) ?? [];
   if (stages.length > 0) {
@@ -228,7 +244,7 @@ export async function setDefaultPipeline(pipelineId: string) {
 
   await supabase.from("pipelines").update({ is_default: false }).eq("workspace_id", workspace.id).eq("is_default", true);
   const { error } = await supabase.from("pipelines").update({ is_default: true }).eq("id", pipelineId).eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   await logPipelineAudit(supabase, {
     workspaceId: workspace.id,
@@ -262,7 +278,7 @@ export async function archivePipeline(pipelineId: string) {
     .update({ is_archived: true, archived_at: new Date().toISOString() })
     .eq("id", pipelineId)
     .eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   await logPipelineAudit(supabase, {
     workspaceId: workspace.id,
@@ -286,7 +302,7 @@ export async function restorePipeline(pipelineId: string) {
     .update({ is_archived: false, archived_at: null })
     .eq("id", pipelineId)
     .eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   await logPipelineAudit(supabase, {
     workspaceId: workspace.id,
@@ -352,7 +368,7 @@ export async function deletePipeline(pipelineId: string) {
 
   await supabase.from("pipeline_stages").delete().eq("pipeline_id", pipelineId).eq("workspace_id", workspace.id);
   const { error } = await supabase.from("pipelines").delete().eq("id", pipelineId).eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   await logPipelineAudit(supabase, {
     workspaceId: workspace.id,
@@ -434,7 +450,7 @@ export async function updateStageType(stageId: string, stageType: StageType) {
     .update({ stage_type: stageType })
     .eq("id", stageId)
     .eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   await logPipelineAudit(supabase, {
     workspaceId: workspace.id,
@@ -456,7 +472,7 @@ export async function updateStageColor(stageId: string, color: string | null) {
   if (denied) return { error: denied };
 
   const { error } = await supabase.from("pipeline_stages").update({ color }).eq("id", stageId).eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   revalidatePath("/crm/affaires");
   return { success: true };
@@ -493,7 +509,7 @@ export async function deleteStageWithReassignment(stageId: string, targetStageId
     p_workspace_id: workspace.id,
     p_target_stage_id: targetStageId,
   });
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   const result = data as { error?: string; dealCount?: number; movedDeals?: number; success?: boolean };
   if (result?.error === "not_found") return { error: "Étape introuvable." };
@@ -526,7 +542,7 @@ export async function archiveStage(stageId: string, archived: boolean) {
     .update({ is_archived: archived })
     .eq("id", stageId)
     .eq("workspace_id", workspace.id);
-  if (error) return { error: error.message };
+  if (error) return { error: friendlyError(error) };
 
   await logPipelineAudit(supabase, {
     workspaceId: workspace.id,
