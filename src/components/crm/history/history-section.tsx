@@ -238,7 +238,7 @@ export function HistorySection({
             onClick={() => setScope("prospect")}
             className={`flex-1 rounded px-2 py-1 ${scope === "prospect" ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
           >
-            Tout le prospect
+            Historique complet
           </button>
         </div>
       )}

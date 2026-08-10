@@ -70,9 +70,9 @@ export type SalesDeal = DealWithRelations & {
 };
 
 const SALES_DEAL_COLUMNS =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, sales_pipeline_id, sales_stage_id, current_phase, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, sales_status, sales_closed_at, sales_closed_by_user_id, sales_closure_comment, sales_last_stage_id, sales_pipeline_id, sales_stage_id, current_phase, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone, email), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 const SALES_DEAL_COLUMNS_FALLBACK =
-  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
+  "id, name, stage_id, position, amount, currency, probability, priority, source, estimated_close_date, status, note, created_at, loss_reason, loss_comment, won_at, lost_at, prospect:prospects!deals_prospect_id_fkey(id, first_name, last_name, company, phone, email), owner:profiles!deals_owner_id_fkey(id, full_name, email)";
 
 function withSalesDealDefaults(row: Record<string, unknown>): SalesDeal {
   return {
