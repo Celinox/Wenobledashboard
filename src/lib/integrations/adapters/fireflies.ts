@@ -144,7 +144,7 @@ export class FirefliesApiAdapter implements ApiAdapter {
     | { ok: false; errorCode: "unreachable" | "auth" | "api_error"; message: string }
   > {
     const query = `
-      query Search($participants: [String], $fromDate: DateTime, $toDate: DateTime) {
+      query Search($participants: [String!], $fromDate: DateTime, $toDate: DateTime) {
         transcripts(participants: $participants, fromDate: $fromDate, toDate: $toDate) {
           id
           title
