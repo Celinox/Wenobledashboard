@@ -178,17 +178,21 @@ export class FirefliesApiAdapter implements ApiAdapter {
     if (response.status === 401 || response.status === 403) {
       return { ok: false, errorCode: "auth", message: "La connexion Fireflies doit être réactivée." };
     }
-    if (!response.ok) {
-      return { ok: false, errorCode: "api_error", message: `Erreur Fireflies (${response.status}).` };
+
+    // Un GraphQL bien formé renvoie souvent {errors: [...]} avec un statut
+    // HTTP non-2xx (400) plutôt que 200 — lire le corps AVANT de conclure
+    // sur le statut HTTP seul, sinon le vrai message d'erreur Fireflies
+    // (le seul indice exploitable pour corriger la requête) est perdu et
+    // remplacé par un "Erreur Fireflies (400)" qui ne dit rien.
+    const rawText = await response.text().catch(() => "");
+    let body: { data?: { transcripts?: RawFirefliesTranscript[] }; errors?: { message: string }[] } | null = null;
+    try {
+      body = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      body = null;
     }
 
-    let body: { data?: { transcripts?: RawFirefliesTranscript[] }; errors?: { message: string }[] };
-    try {
-      body = await response.json();
-    } catch {
-      return { ok: false, errorCode: "api_error", message: "Réponse Fireflies illisible." };
-    }
-    if (body.errors && body.errors.length > 0) {
+    if (body?.errors && body.errors.length > 0) {
       const message = body.errors[0]?.message ?? "Erreur inconnue.";
       const isAuthError = /auth|token|unauthorized/i.test(message);
       return {
@@ -196,6 +200,17 @@ export class FirefliesApiAdapter implements ApiAdapter {
         errorCode: isAuthError ? "auth" : "api_error",
         message: isAuthError ? "La connexion Fireflies doit être réactivée." : `Erreur Fireflies : ${message}`,
       };
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        errorCode: "api_error",
+        message: `Erreur Fireflies (${response.status})${rawText ? ` : ${rawText.slice(0, 300)}` : "."}`,
+      };
+    }
+    if (!body) {
+      return { ok: false, errorCode: "api_error", message: "Réponse Fireflies illisible." };
     }
 
     const meetings = (body.data?.transcripts ?? []).map((t): FirefliesMeeting => ({
