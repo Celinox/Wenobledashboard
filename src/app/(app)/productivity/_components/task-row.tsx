@@ -3,8 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, Play, Plus, Square, Trash2 } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { ChevronDown, ChevronRight, Play, Square, Trash2 } from "lucide-react";
 import {
   TASK_PRIORITY_LABELS,
   computeSubtaskProgress,
@@ -12,8 +11,8 @@ import {
   type ProductivityTask,
   type TaskPriority,
 } from "@/lib/productivity/types";
-import { archiveTask, createSubtask, getTaskClosureSummaryAction, reopenTask, setTaskStatus } from "@/lib/productivity/actions";
-import { addManualTime, startTimer } from "@/lib/productivity/timer-actions";
+import { archiveTask, reopenTask, setTaskStatus, getTaskClosureSummaryAction } from "@/lib/productivity/actions";
+import { startTimer } from "@/lib/productivity/timer-actions";
 import { TaskCloseDialog } from "./task-close-dialog";
 import { TaskDialog } from "./task-dialog";
 import type { PendingSourceConfirm } from "./source-confirm-dialog";
@@ -58,6 +57,11 @@ function SubtaskRow({ subtask, boardId, canEdit }: { subtask: ProductivityTask; 
   );
 }
 
+// Carte compacte de la vue "Ma semaine" — délibérément réduite au strict
+// nécessaire (case à cocher, titre, badges, démarrer, archiver). Toute
+// action secondaire (temps manuel, sous-tâches détaillées, description...)
+// vit dans la pop-up TaskDialog ouverte au clic sur le titre, pas dans la
+// carte elle-même (audit UX "vue de pilotage, pas vue d'édition").
 export function TaskRow({
   task,
   subtasks,
@@ -76,7 +80,6 @@ export function TaskRow({
   onLinkedClosed?: (link: PendingSourceConfirm) => void;
 }) {
   const [showSubtasks, setShowSubtasks] = useState(true);
-  const [newSubtask, setNewSubtask] = useState("");
   const [showDialog, setShowDialog] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [closureSummary, setClosureSummary] = useState<TaskClosureSummary | null>(null);
@@ -86,13 +89,6 @@ export function TaskRow({
   const done = task.status === "done";
   const progress = computeSubtaskProgress(subtasks);
   const hasActiveTimer = activeTimerTaskId === task.id;
-  const hasMetaRow =
-    progress.total > 0 ||
-    (done && task.final_actual_seconds != null) ||
-    (!done && task.estimated_minutes != null) ||
-    Boolean(task.planned_date) ||
-    (canEdit && !done) ||
-    canEdit;
 
   function toggleDone() {
     if (done) {
@@ -125,36 +121,6 @@ export function TaskRow({
     });
   }
 
-  function addSubtask() {
-    const title = newSubtask.trim();
-    if (!title) return;
-    const fd = new FormData();
-    fd.set("parentTaskId", task.id);
-    fd.set("boardId", boardId);
-    fd.set("title", title);
-    setNewSubtask("");
-    startTransition(async () => {
-      const result = await createSubtask(fd);
-      if (result?.error) toast.error(result.error);
-      else router.refresh();
-    });
-  }
-
-  function addManual(minutes: number) {
-    const fd = new FormData();
-    fd.set("taskId", task.id);
-    fd.set("date", new Date().toISOString().slice(0, 10));
-    fd.set("minutes", String(minutes));
-    startTransition(async () => {
-      const result = await addManualTime(fd);
-      if (result?.error) toast.error(result.error);
-      else {
-        toast.success("Temps ajouté.");
-        router.refresh();
-      }
-    });
-  }
-
   function handleArchive() {
     const fd = new FormData();
     fd.set("taskId", task.id);
@@ -168,7 +134,7 @@ export function TaskRow({
 
   return (
     <div className="rounded-lg border border-border">
-      <div className="space-y-1 p-2.5">
+      <div className="space-y-1 p-2 pb-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <input type="checkbox" checked={done} onChange={toggleDone} disabled={isPending || !canEdit} className="size-4 shrink-0" />
           <span className={`size-1.5 shrink-0 rounded-full ${PRIORITY_DOT[task.priority]}`} title={TASK_PRIORITY_LABELS[task.priority]} />
@@ -176,89 +142,53 @@ export function TaskRow({
             <span className={done ? "text-muted-foreground line-through" : "text-foreground"}>{task.title}</span>
           </button>
         </div>
-        {/* Deuxième ligne, autorisée à passer à la ligne (`flex-wrap`) plutôt
-            que de forcer badges et boutons sur la même ligne que le titre —
-            évite les cartes compactées/illisibles sur les colonnes étroites
-            (audit UX Ma semaine). */}
-        {hasMetaRow && (
-        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pl-6">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-6 text-xs text-muted-foreground">
           {progress.total > 0 && (
-            <button type="button" onClick={() => setShowSubtasks((v) => !v)} className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            <button type="button" onClick={() => setShowSubtasks((v) => !v)} className="flex shrink-0 items-center gap-0.5">
               {showSubtasks ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
               {progress.done}/{progress.total}
             </button>
           )}
-          {done && task.final_actual_seconds != null && (
-            <span className="shrink-0 text-xs text-muted-foreground">{formatMinutes(Math.round(task.final_actual_seconds / 60))}</span>
-          )}
-          {!done && task.estimated_minutes != null && <span className="shrink-0 text-xs text-muted-foreground">Est. {formatMinutes(task.estimated_minutes)}</span>}
+          {done && task.final_actual_seconds != null && <span className="shrink-0">{formatMinutes(Math.round(task.final_actual_seconds / 60))}</span>}
+          {!done && task.estimated_minutes != null && <span className="shrink-0">{formatMinutes(task.estimated_minutes)} estimée</span>}
           {task.planned_date && (
-            <span className="shrink-0 text-xs text-muted-foreground">{new Date(task.planned_date).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span>
+            <span className="shrink-0">{new Date(task.planned_date).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span>
           )}
-          {canEdit && !done && (
-            <>
-              {hasActiveTimer ? (
-                <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-accent-orange">
-                  <Square className="size-3" /> En cours
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleStartTimer}
-                  disabled={isPending || Boolean(activeTimerTaskId)}
-                  className="shrink-0 text-muted-foreground hover:text-accent-orange disabled:opacity-40"
-                  aria-label="Lancer le timer"
-                  title={activeTimerTaskId ? "Un timer est déjà actif" : "Lancer le timer"}
-                >
-                  <Play className="size-4" />
-                </button>
-              )}
-            </>
-          )}
-          {canEdit && (
-            <button type="button" onClick={handleArchive} disabled={isPending} className="shrink-0 text-muted-foreground hover:text-destructive" aria-label="Archiver">
-              <Trash2 className="size-3.5" />
-            </button>
-          )}
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {canEdit && !done && (
+              <>
+                {hasActiveTimer ? (
+                  <span className="flex items-center gap-1 font-medium text-accent-orange">
+                    <Square className="size-3" /> En cours
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStartTimer}
+                    disabled={isPending || Boolean(activeTimerTaskId)}
+                    className="flex items-center gap-1 hover:text-accent-orange disabled:opacity-40"
+                    aria-label="Lancer le timer"
+                    title={activeTimerTaskId ? "Un timer est déjà actif" : "Lancer le timer"}
+                  >
+                    <Play className="size-3.5" /> Démarrer
+                  </button>
+                )}
+              </>
+            )}
+            {canEdit && (
+              <button type="button" onClick={handleArchive} disabled={isPending} className="hover:text-destructive" aria-label="Archiver">
+                <Trash2 className="size-3.5" />
+              </button>
+            )}
+          </span>
         </div>
-        )}
       </div>
 
       {showSubtasks && subtasks.length > 0 && (
-        <div className="border-t border-border">
+        <div className="space-y-0.5 border-t border-border py-1">
           {subtasks.map((s) => (
             <SubtaskRow key={s.id} subtask={s} boardId={boardId} canEdit={canEdit} />
           ))}
-        </div>
-      )}
-
-      {canEdit && (
-        <div className="space-y-2 border-t border-border p-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Temps :</span>
-            {[15, 30, 45, 60].map((m) => (
-              <button key={m} type="button" onClick={() => addManual(m)} disabled={isPending} className="rounded-full border border-border px-2 py-0.5 text-xs">
-                {m < 60 ? `${m} min` : "1 h"}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <Input
-              value={newSubtask}
-              onChange={(e) => setNewSubtask(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addSubtask();
-                }
-              }}
-              placeholder="Ajouter une sous-tâche…"
-              className="h-7 text-xs"
-            />
-            <button type="button" onClick={addSubtask} className="shrink-0 rounded-lg border border-border px-2">
-              <Plus className="size-4" />
-            </button>
-          </div>
         </div>
       )}
 
@@ -266,8 +196,11 @@ export function TaskRow({
         <TaskDialog
           mode="edit"
           task={task}
+          subtasks={subtasks}
           boardId={boardId}
           categories={categories}
+          activeTimerTaskId={activeTimerTaskId}
+          canEdit={canEdit}
           open={showDialog}
           onOpenChange={setShowDialog}
         />

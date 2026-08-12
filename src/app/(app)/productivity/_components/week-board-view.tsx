@@ -200,24 +200,19 @@ export function WeekBoardView({
             )}
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="flex gap-4 text-sm">
-            <div className="text-right">
-              <p className="font-medium text-foreground">{remainingCount}</p>
-              <p className="text-xs text-muted-foreground">restantes</p>
-            </div>
-            <div className="text-right">
-              <p className="font-medium text-foreground">{formatMinutes(estimatedMinutesWeek)}</p>
-              <p className="text-xs text-muted-foreground">estimé</p>
-            </div>
-            <div className="text-right">
-              <p className="font-medium text-foreground">{formatDuration(secondsWeek)}</p>
-              <p className="text-xs text-muted-foreground">enregistré</p>
-            </div>
-            <div className="text-right">
-              <p className="font-medium text-foreground">{doneThisWeek}</p>
-              <p className="text-xs text-muted-foreground">terminées</p>
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="flex gap-1.5">
+            {[
+              { label: "restantes", value: String(remainingCount) },
+              { label: "estimé", value: formatMinutes(estimatedMinutesWeek) },
+              { label: "enregistré", value: formatDuration(secondsWeek) },
+              { label: "terminées", value: String(doneThisWeek) },
+            ].map((kpi) => (
+              <div key={kpi.label} className="rounded-lg border border-border px-2.5 py-1 text-center">
+                <p className="text-sm font-semibold text-foreground">{kpi.value}</p>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{kpi.label}</p>
+              </div>
+            ))}
           </div>
           <div className="flex rounded-lg border border-border">
             <button type="button" onClick={() => setModeAndPersist("week")} className={`p-1.5 ${mode === "week" ? "bg-accent-orange text-white" : "text-muted-foreground"}`} aria-label="Vue semaine">
@@ -245,38 +240,44 @@ export function WeekBoardView({
       )}
 
       {mode === "week" ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
-          {weekDays.map((day, i) => {
-            const dayTasks = byDay.get(day) ?? [];
-            const isToday = day === today;
-            return (
-              <div
-                key={day}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragOverDay(day);
-                }}
-                onDragLeave={() => setDragOverDay((v) => (v === day ? null : v))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  handleDrop(day);
-                }}
-                className={`space-y-1.5 rounded-lg border p-2 ${isToday ? "border-accent-orange/50 bg-accent-orange/5" : "border-border"} ${dragOverDay === day ? "ring-2 ring-accent-orange" : ""}`}
-              >
-                <h3 className={`text-xs font-semibold uppercase tracking-wide ${isToday ? "text-accent-orange" : "text-muted-foreground"}`}>
-                  {DAY_LABELS[i]} <span className="font-normal normal-case">{new Date(`${day}T00:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span>
-                </h3>
-                <div className="space-y-1.5">
-                  {dayTasks.length === 0 ? (
-                    <p className="py-2 text-center text-xs text-muted-foreground">Aucune tâche</p>
-                  ) : (
-                    dayTasks.map(renderTask)
-                  )}
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+            {weekDays.map((day, i) => {
+              const dayTasks = byDay.get(day) ?? [];
+              const isToday = day === today;
+              return (
+                <div
+                  key={day}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOverDay(day);
+                  }}
+                  onDragLeave={() => setDragOverDay((v) => (v === day ? null : v))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleDrop(day);
+                  }}
+                  className={`space-y-1.5 rounded-lg border p-2 ${isToday ? "border-t-2 border-t-accent-orange border-border" : "border-border"} ${dragOverDay === day ? "ring-2 ring-accent-orange" : ""}`}
+                >
+                  <h3 className={`text-xs font-semibold uppercase tracking-wide ${isToday ? "text-accent-orange" : "text-muted-foreground"}`}>
+                    {DAY_LABELS[i]} <span className="font-normal normal-case">{new Date(`${day}T00:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span>
+                  </h3>
+                  <div className="space-y-1.5">
+                    {dayTasks.length === 0 ? (
+                      <p className="py-2 text-center text-xs text-muted-foreground">Aucune tâche</p>
+                    ) : (
+                      dayTasks.map(renderTask)
+                    )}
+                  </div>
+                  {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={day} categories={categories} />}
                 </div>
-                {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={day} categories={categories} />}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          {/* "Sans date" n'est plus une 8e colonne de la grille (elle forçait
+              toute la semaine à s'élargir horizontalement) mais une zone
+              séparée sous la grille, en largeur pleine — audit UX Ma semaine. */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -293,11 +294,19 @@ export function WeekBoardView({
             }}
             className={`space-y-1.5 rounded-lg border border-dashed border-border p-2 ${dragOverDay === "none" ? "ring-2 ring-accent-orange" : ""}`}
           >
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Sans date</h3>
-            <div className="space-y-1.5">{noDate.map(renderTask)}</div>
-            {canEdit && !readOnlyLabel && <AddTaskToDay boardId={boardId} plannedDate={null} categories={categories} />}
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Sans date {noDate.length > 0 && `· ${noDate.length}`}</h3>
+            {noDate.length === 0 ? (
+              <p className="py-1 text-xs text-muted-foreground">Aucune tâche sans date.</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{noDate.map(renderTask)}</div>
+            )}
+            {canEdit && !readOnlyLabel && (
+              <div className="xl:max-w-xs">
+                <AddTaskToDay boardId={boardId} plannedDate={null} categories={categories} />
+              </div>
+            )}
           </div>
-        </div>
+        </>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full text-sm">
