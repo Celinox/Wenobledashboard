@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, RotateCcw, Maximize2, Trash2 } from "lucide-react";
+import { Search, RotateCcw, Maximize2, Trash2, Mail } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +29,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getNotePreviewText } from "@/lib/crm/rich-text";
 import { NoteDialog } from "../note-dialog";
 import { deleteComment } from "@/lib/crm/server-actions/comments";
+import { EmailComposeDialog } from "./email-compose-dialog";
+import type { TemplateVariableContext } from "@/lib/email/templates";
 
 type Filter = "all" | "email" | "fireflies" | "activity" | "note" | "comment";
 
@@ -36,6 +38,8 @@ const PAGE_SIZE = 10;
 
 export function HistorySection({
   prospectId,
+  prospectEmail,
+  templateContext,
   deals,
   currentDealId,
   activities,
@@ -49,6 +53,12 @@ export function HistorySection({
   // commentaires et activités — seuls les e-mails/réunions Fireflies (liés
   // au prospect) sont alors indisponibles.
   prospectId?: string;
+  // Adresse principale du prospect, pré-remplie dans le composeur (§14) —
+  // reste modifiable par l'utilisateur.
+  prospectEmail?: string | null;
+  // Données déjà connues du parent pour résoudre les variables de modèle
+  // ({{affaire}}, {{montant}}, {{responsable}}...) sans requête supplémentaire.
+  templateContext?: TemplateVariableContext;
   deals: { id: string; name: string }[];
   currentDealId?: string;
   activities: Activity[];
@@ -64,6 +74,7 @@ export function HistorySection({
   // parent resynchronise ses propres notes/commentaires/activités.
   onEntityChanged?: () => void;
 }) {
+  const [showCompose, setShowCompose] = useState(false);
   const router = useRouter();
   const [loading, setLoading] = useState(!!prospectId);
   const [error, setError] = useState(false);
@@ -240,6 +251,14 @@ export function HistorySection({
           >
             Historique complet
           </button>
+        </div>
+      )}
+
+      {prospectId && (
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" onClick={() => setShowCompose(true)}>
+            <Mail className="size-3.5" /> Nouveau mail
+          </Button>
         </div>
       )}
 
@@ -422,6 +441,18 @@ export function HistorySection({
         onOpenChange={(open) => !open && setOpenNote(null)}
         onChanged={onEntityChanged}
       />
+
+      {prospectId && (
+        <EmailComposeDialog
+          open={showCompose}
+          onOpenChange={setShowCompose}
+          prospectId={prospectId}
+          dealId={scope === "deal" ? currentDealId : null}
+          defaultTo={prospectEmail ? [prospectEmail] : []}
+          templateContext={templateContext}
+          onSent={load}
+        />
+      )}
     </div>
   );
 }

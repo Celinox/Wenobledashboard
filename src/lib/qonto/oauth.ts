@@ -2,6 +2,14 @@
 // contre-indication explicite du chantier FINANCE). Une connexion par
 // workspace (pas par utilisateur, contrairement à Google Calendar), car un
 // compte Qonto appartient à l'entreprise, pas à un collaborateur.
+//
+// Nécessite que l'app soit enregistrée et approuvée comme app Partner OAuth
+// par Qonto (démarche externe à faire auprès de Qonto, pas un réglage de
+// code) — tant que ce n'est pas le cas, `buildQontoAuthUrl` redirige bien
+// vers un vrai client_id mais Qonto le rejette (page introuvable côté
+// Qonto). En attendant, `src/lib/qonto/credentials.ts` propose une clé API
+// classique comme alternative immédiatement utilisable.
+import type { QontoOAuthCredential } from "./credentials";
 
 const QONTO_AUTH_URL = "https://oauth.qonto.com/oauth2/auth";
 const QONTO_TOKEN_URL = "https://oauth.qonto.com/oauth2/token";
@@ -33,7 +41,7 @@ export function buildQontoAuthUrl(state: string): string {
   return `${QONTO_AUTH_URL}?${params.toString()}`;
 }
 
-export type QontoTokens = { accessToken: string; refreshToken: string | null; expiresAt: string; scopes: string[] };
+export type QontoTokens = QontoOAuthCredential;
 
 export async function exchangeQontoCode(code: string): Promise<QontoTokens> {
   const clientId = process.env.QONTO_CLIENT_ID;
@@ -54,6 +62,7 @@ export async function exchangeQontoCode(code: string): Promise<QontoTokens> {
   if (!res.ok) throw new Error(`Échange du code Qonto échoué (${res.status}).`);
   const data = (await res.json()) as { access_token: string; refresh_token?: string; expires_in: number; scope: string };
   return {
+    mode: "oauth",
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? null,
     expiresAt: new Date(Date.now() + data.expires_in * 1000).toISOString(),

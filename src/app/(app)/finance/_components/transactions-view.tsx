@@ -1,18 +1,25 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   ATTACHMENT_STATUS_LABELS,
+  CHARGE_TYPE_LABELS,
   type AttachmentStatus,
+  type ChargeType,
   type FinanceCategory,
   type FinanceTransaction,
 } from "@/lib/finance/types";
 import { categorizeTransaction, createManualTransaction, setTransactionAttachmentStatus, toggleTransactionVerified } from "@/lib/finance/actions";
+import { validateTransactionClassification } from "@/lib/finance/classification-actions";
+
+const CHARGE_TYPES: ChargeType[] = ["fixed", "variable", "exceptional", "investment", "to_determine"];
 
 function formatAmount(amount: number, currency = "EUR") {
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency }).format(amount);
@@ -39,6 +46,18 @@ function TransactionRow({ tx, categories }: { tx: FinanceTransaction; categories
     fd.set("status", status);
     startTransition(async () => {
       const result = await setTransactionAttachmentStatus(fd);
+      if (result?.error) toast.error(result.error);
+      else router.refresh();
+    });
+  }
+
+  function handleChargeTypeChange(chargeType: ChargeType) {
+    const fd = new FormData();
+    fd.set("id", tx.id);
+    fd.set("categoryId", tx.category_id ?? "");
+    fd.set("chargeType", chargeType);
+    startTransition(async () => {
+      const result = await validateTransactionClassification(fd);
       if (result?.error) toast.error(result.error);
       else router.refresh();
     });
@@ -88,6 +107,20 @@ function TransactionRow({ tx, categories }: { tx: FinanceTransaction; categories
         </Select>
       </td>
       <td className="px-3 py-2">
+        <Select value={tx.charge_type} onValueChange={(v) => v && handleChargeTypeChange(v as ChargeType)} disabled={isPending}>
+          <SelectTrigger className="w-36">
+            <SelectValue placeholder="Type de charge">{(v: string | null) => CHARGE_TYPE_LABELS[(v as ChargeType) ?? "to_determine"]}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {CHARGE_TYPES.map((t) => (
+              <SelectItem key={t} value={t}>
+                {CHARGE_TYPE_LABELS[t]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </td>
+      <td className="px-3 py-2">
         <Select value={tx.attachment_status} onValueChange={(v) => v && handleAttachmentChange(v as AttachmentStatus)} disabled={isPending}>
           <SelectTrigger className="w-40">
             <SelectValue placeholder="Justificatif">{(value: string | null) => ATTACHMENT_STATUS_LABELS[(value as AttachmentStatus) ?? "missing"]}</SelectValue>
@@ -110,6 +143,9 @@ function TransactionRow({ tx, categories }: { tx: FinanceTransaction; categories
         >
           {tx.is_verified ? "Vérifiée" : "Non vérifiée"}
         </button>
+        {tx.needs_review && (
+          <span className="ml-1.5 rounded-full border border-accent-orange/40 bg-accent-orange/10 px-2 py-0.5 text-xs text-accent-orange">À valider</span>
+        )}
       </td>
     </tr>
   );
@@ -158,7 +194,71 @@ function AddManualTransactionForm() {
   );
 }
 
-export function TransactionsView({ transactions, categories }: { transactions: FinanceTransaction[]; categories: FinanceCategory[] }) {
+function buildPageHref(page: number, filter?: string, category?: string) {
+  const params = new URLSearchParams();
+  if (filter) params.set("filter", filter);
+  if (category) params.set("category", category);
+  params.set("page", String(page));
+  return `/finance/transactions?${params.toString()}`;
+}
+
+// Pagination serveur — jamais un simple découpage côté client d'une liste
+// déjà entièrement chargée. Les filtres actifs (`filter`, `category`) sont
+// toujours reportés dans le lien de page, jamais perdus en changeant de page.
+function TransactionsPagination({ page, pageSize, totalCount, filter, category }: { page: number; pageSize: number; totalCount: number; filter?: string; category?: string }) {
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const from = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
+  const to = Math.min(page * pageSize, totalCount);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <p className="text-muted-foreground">
+        {from}–{to} sur {totalCount} transaction{totalCount > 1 ? "s" : ""}
+      </p>
+      <div className="flex items-center gap-1">
+        {page > 1 ? (
+          <Link href={buildPageHref(page - 1, filter, category)} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-surface-subtle">
+            <ChevronLeft className="size-3.5" /> Précédent
+          </Link>
+        ) : (
+          <span className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-muted-foreground opacity-40">
+            <ChevronLeft className="size-3.5" /> Précédent
+          </span>
+        )}
+        <span className="px-2 text-xs text-muted-foreground">
+          Page {page} / {totalPages}
+        </span>
+        {page < totalPages ? (
+          <Link href={buildPageHref(page + 1, filter, category)} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-surface-subtle">
+            Suivant <ChevronRight className="size-3.5" />
+          </Link>
+        ) : (
+          <span className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-muted-foreground opacity-40">
+            Suivant <ChevronRight className="size-3.5" />
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function TransactionsView({
+  transactions,
+  categories,
+  totalCount,
+  page,
+  pageSize,
+  filter,
+  category,
+}: {
+  transactions: FinanceTransaction[];
+  categories: FinanceCategory[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  filter?: string;
+  category?: string;
+}) {
   const [showAdd, setShowAdd] = useState(false);
 
   return (
@@ -184,6 +284,7 @@ export function TransactionsView({ transactions, categories }: { transactions: F
                 <th className="px-3 py-2 font-medium text-right">Montant</th>
                 <th className="px-3 py-2 font-medium">Source</th>
                 <th className="px-3 py-2 font-medium">Catégorie</th>
+                <th className="px-3 py-2 font-medium">Type de charge</th>
                 <th className="px-3 py-2 font-medium">Justificatif</th>
                 <th className="px-3 py-2 font-medium">Statut</th>
               </tr>
@@ -196,6 +297,8 @@ export function TransactionsView({ transactions, categories }: { transactions: F
           </table>
         </div>
       )}
+
+      {totalCount > 0 && <TransactionsPagination page={page} pageSize={pageSize} totalCount={totalCount} filter={filter} category={category} />}
     </div>
   );
 }

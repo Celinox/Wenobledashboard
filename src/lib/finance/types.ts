@@ -37,6 +37,17 @@ export type TransactionSource = "qonto" | "manual" | "import";
 export type AttachmentStatus = "missing" | "present" | "illegible" | "incomplete" | "not_applicable";
 export type ReconciliationStatus = "unmatched" | "suggested" | "matched" | "excluded";
 
+export type ChargeType = "fixed" | "variable" | "exceptional" | "investment" | "to_determine";
+export type ClassificationSource = "manual" | "rule" | "none";
+
+export const CHARGE_TYPE_LABELS: Record<ChargeType, string> = {
+  fixed: "Fixe",
+  variable: "Variable",
+  exceptional: "Exceptionnelle",
+  investment: "Investissement",
+  to_determine: "À déterminer",
+};
+
 export type FinanceTransaction = {
   id: string;
   workspace_id: string;
@@ -57,6 +68,26 @@ export type FinanceTransaction = {
   reconciliation_status: ReconciliationStatus;
   is_verified: boolean;
   excluded_from_kpi_reason: string | null;
+  charge_type: ChargeType;
+  needs_review: boolean;
+  suggested_category_id: string | null;
+  suggested_category: { id: string; name: string } | null;
+  suggested_charge_type: ChargeType | null;
+  suggested_confidence: number | null;
+  classification_source: ClassificationSource;
+};
+
+export type FinanceClassificationRule = {
+  id: string;
+  workspace_id: string;
+  match_field: "counterparty_name" | "label";
+  match_value: string;
+  category_id: string | null;
+  category: { id: string; name: string } | null;
+  charge_type: ChargeType | null;
+  times_applied: number;
+  last_applied_at: string | null;
+  created_at: string;
 };
 
 export const ATTACHMENT_STATUS_LABELS: Record<AttachmentStatus, string> = {

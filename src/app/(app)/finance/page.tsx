@@ -1,7 +1,13 @@
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
-import { getFinanceAlerts, getFinanceOverview } from "@/lib/finance/queries";
+import { getFinanceAlerts, getFinanceCategories, getFinanceOverview, getTransactionsToValidate } from "@/lib/finance/queries";
+import { getCategoryBreakdown, getMonthlySeries } from "@/lib/finance/monthly-analytics";
+import { getOrCreatePeriod, derivePeriodDisplayStatus, PERIOD_DISPLAY_STATUS_LABELS } from "@/lib/finance/periods";
+import { getKpiTransactions } from "@/lib/finance/analytics";
+import { ToValidateList } from "./_components/to-validate-list";
+import { FinanceOverviewCharts } from "./_components/finance-overview-charts";
+import { KpiDrilldownSheet } from "./_components/kpi-drilldown-sheet";
 
 function formatAmount(amount: number, currency = "EUR") {
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
@@ -46,18 +52,41 @@ function Indicator({
 
 export default async function FinanceOverviewPage() {
   const { supabase, workspace } = await requireActiveWorkspace();
-  const [overview, alerts] = await Promise.all([getFinanceOverview(supabase, workspace.id), getFinanceAlerts(supabase, workspace.id)]);
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const [overview, alerts, toValidate, categories, monthlySeries, categoryBreakdown, period, cashInTx, cashOutTx, ebitdaTx] = await Promise.all([
+    getFinanceOverview(supabase, workspace.id),
+    getFinanceAlerts(supabase, workspace.id),
+    getTransactionsToValidate(supabase, workspace.id),
+    getFinanceCategories(supabase, workspace.id),
+    getMonthlySeries(supabase, workspace.id, 12),
+    getCategoryBreakdown(supabase, workspace.id, monthStart),
+    getOrCreatePeriod(supabase, workspace.id, monthStart),
+    getKpiTransactions(supabase, workspace.id, monthStart, "cashIn"),
+    getKpiTransactions(supabase, workspace.id, monthStart, "cashOut"),
+    getKpiTransactions(supabase, workspace.id, monthStart, "ebitda"),
+  ]);
+  const monthParam = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, "0")}`;
+  const displayStatus = derivePeriodDisplayStatus(period, monthStart);
 
   const { current, previous } = overview;
   const ebitdaMargin = current.cashIn > 0 ? (current.ebitdaIncluded / current.cashIn) * 100 : null;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6">
-      <div>
-        <h1 className="font-heading text-lg font-semibold text-foreground">Finance — Vue d&apos;ensemble</h1>
-        <p className="text-sm text-muted-foreground">
-          Outil de pilotage et de gestion — ne remplace pas la comptabilité officielle. Chaque chiffre indique sa fiabilité.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-lg font-semibold text-foreground">Finance — Vue d&apos;ensemble</h1>
+          <p className="text-sm text-muted-foreground">
+            Outil de pilotage et de gestion — ne remplace pas la comptabilité officielle. Chaque chiffre indique sa fiabilité.
+          </p>
+        </div>
+        <Link
+          href={`/finance/analyse-mensuelle?month=${monthParam}`}
+          className="rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-surface-subtle"
+        >
+          Mois en cours : {PERIOD_DISPLAY_STATUS_LABELS[displayStatus]}
+        </Link>
       </div>
 
       {!overview.lastSyncAt && (
@@ -79,24 +108,30 @@ export default async function FinanceOverviewPage() {
             sub={overview.lastSyncAt ? `Synchronisé ${new Date(overview.lastSyncAt).toLocaleDateString("fr-FR")}` : undefined}
             status={overview.currentBalance != null ? "reliable" : "unavailable"}
           />
-          <Indicator
-            label="Encaissements du mois"
-            value={formatAmount(current.cashIn)}
-            sub={formatVariation(current.cashIn, previous?.cashIn ?? null)}
-            status="reliable"
-          />
-          <Indicator
-            label="Charges du mois"
-            value={formatAmount(current.cashOut)}
-            sub={formatVariation(current.cashOut, previous?.cashOut ?? null)}
-            status="reliable"
-          />
-          <Indicator
-            label="EBITDA du mois"
-            value={formatAmount(current.ebitdaIncluded)}
-            sub={current.toReviewCount > 0 ? `${current.toReviewCount} transaction(s) à catégoriser` : formatVariation(current.ebitdaIncluded, previous?.ebitdaIncluded ?? null)}
-            status={current.toReviewCount > 0 ? "partial" : "reliable"}
-          />
+          <KpiDrilldownSheet label="Encaissements" field="revenue" series={monthlySeries} transactions={cashInTx}>
+            <Indicator
+              label="Encaissements du mois"
+              value={formatAmount(current.cashIn)}
+              sub={formatVariation(current.cashIn, previous?.cashIn ?? null)}
+              status="reliable"
+            />
+          </KpiDrilldownSheet>
+          <KpiDrilldownSheet label="Charges" field="expenses" series={monthlySeries} transactions={cashOutTx}>
+            <Indicator
+              label="Charges du mois"
+              value={formatAmount(current.cashOut)}
+              sub={formatVariation(current.cashOut, previous?.cashOut ?? null)}
+              status="reliable"
+            />
+          </KpiDrilldownSheet>
+          <KpiDrilldownSheet label="EBITDA" field="ebitda" series={monthlySeries} transactions={ebitdaTx}>
+            <Indicator
+              label="EBITDA du mois"
+              value={formatAmount(current.ebitdaIncluded)}
+              sub={current.toReviewCount > 0 ? `${current.toReviewCount} transaction(s) à catégoriser` : formatVariation(current.ebitdaIncluded, previous?.ebitdaIncluded ?? null)}
+              status={current.toReviewCount > 0 ? "partial" : "reliable"}
+            />
+          </KpiDrilldownSheet>
           <Indicator
             label="Marge EBITDA"
             value={ebitdaMargin != null ? `${ebitdaMargin.toFixed(0)} %` : "—"}
@@ -107,6 +142,10 @@ export default async function FinanceOverviewPage() {
           <Indicator label="Trésorerie prévisionnelle à 90 jours" value="—" sub="Nécessite la trésorerie prévisionnelle (à venir)" status="unavailable" />
         </div>
       </div>
+
+      <FinanceOverviewCharts monthlySeries={monthlySeries} categoryBreakdown={categoryBreakdown} />
+
+      <ToValidateList transactions={toValidate} categories={categories} />
 
       {alerts.length > 0 && (
         <div>

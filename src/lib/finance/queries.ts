@@ -1,33 +1,75 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { FinanceCategory, FinanceExpense, FinanceTransaction } from "./types";
+import type { FinanceCategory, FinanceClassificationRule, FinanceExpense, FinanceTransaction } from "./types";
 
 function unwrapRef<T>(value: T | T[] | null | undefined): T | null {
   if (Array.isArray(value)) return value[0] ?? null;
   return value ?? null;
 }
 
+const TRANSACTION_COLUMNS = "*, category:finance_categories!finance_transactions_category_id_fkey(id, name, ebitda_treatment), suggested_category:finance_categories!finance_transactions_suggested_category_id_fkey(id, name)";
+
 export async function getFinanceCategories(supabase: SupabaseClient, workspaceId: string): Promise<FinanceCategory[]> {
   const { data } = await supabase.from("finance_categories").select("*").eq("workspace_id", workspaceId).order("name");
   return (data ?? []) as FinanceCategory[];
 }
 
+export type FinanceTransactionsPage = { transactions: FinanceTransaction[]; totalCount: number };
+
+/**
+ * Pagination réelle côté serveur (`.range()` + `count: "exact"`) — jamais
+ * un chargement complet suivi d'un découpage côté client. `page` est
+ * 1-indexé ; sans `page`/`pageSize`, retourne la première page de 1000
+ * lignes (comportement précédent conservé pour les appelants qui ne
+ * paginent pas, ex. `getResetPreview`-style comptages ailleurs).
+ */
 export async function getFinanceTransactions(
   supabase: SupabaseClient,
   workspaceId: string,
-  filters?: { onlyMissingAttachments?: boolean; onlyUnverified?: boolean; limit?: number }
-): Promise<FinanceTransaction[]> {
+  filters?: { onlyMissingAttachments?: boolean; onlyUnverified?: boolean; categoryId?: string; limit?: number; page?: number; pageSize?: number }
+): Promise<FinanceTransactionsPage> {
   let query = supabase
     .from("finance_transactions")
-    .select("*, category:finance_categories(id, name, ebitda_treatment)")
+    .select(TRANSACTION_COLUMNS, { count: "exact" })
     .eq("workspace_id", workspaceId)
     .order("occurred_at", { ascending: false });
 
   if (filters?.onlyMissingAttachments) query = query.eq("attachment_status", "missing");
   if (filters?.onlyUnverified) query = query.eq("is_verified", false);
-  if (filters?.limit) query = query.limit(filters.limit);
+  if (filters?.categoryId) query = query.eq("category_id", filters.categoryId);
 
-  const { data } = await query;
-  return (data ?? []).map((t) => ({ ...t, category: unwrapRef(t.category) })) as FinanceTransaction[];
+  if (filters?.page && filters?.pageSize) {
+    const from = (filters.page - 1) * filters.pageSize;
+    query = query.range(from, from + filters.pageSize - 1);
+  } else if (filters?.limit) {
+    query = query.limit(filters.limit);
+  }
+
+  const { data, count } = await query;
+  return {
+    transactions: (data ?? []).map((t) => ({ ...t, category: unwrapRef(t.category), suggested_category: unwrapRef(t.suggested_category) })) as unknown as FinanceTransaction[],
+    totalCount: count ?? 0,
+  };
+}
+
+/** Transactions dont la classification (catégorie + type de charge) n'a pas encore été validée par un humain — c'est la liste "À valider" (§10/§11 du chantier cockpit). */
+export async function getTransactionsToValidate(supabase: SupabaseClient, workspaceId: string, limit = 50): Promise<FinanceTransaction[]> {
+  const { data } = await supabase
+    .from("finance_transactions")
+    .select(TRANSACTION_COLUMNS)
+    .eq("workspace_id", workspaceId)
+    .eq("needs_review", true)
+    .order("occurred_at", { ascending: false })
+    .limit(limit);
+  return (data ?? []).map((t) => ({ ...t, category: unwrapRef(t.category), suggested_category: unwrapRef(t.suggested_category) })) as unknown as FinanceTransaction[];
+}
+
+export async function getClassificationRules(supabase: SupabaseClient, workspaceId: string): Promise<FinanceClassificationRule[]> {
+  const { data } = await supabase
+    .from("finance_classification_rules")
+    .select("*, category:finance_categories(id, name)")
+    .eq("workspace_id", workspaceId)
+    .order("last_applied_at", { ascending: false, nullsFirst: false });
+  return (data ?? []).map((r) => ({ ...r, category: unwrapRef(r.category) })) as unknown as FinanceClassificationRule[];
 }
 
 export async function getFinanceExpenses(supabase: SupabaseClient, workspaceId: string, limit = 100): Promise<FinanceExpense[]> {
@@ -70,8 +112,7 @@ async function computePeriodTotals(supabase: SupabaseClient, workspaceId: string
 export type FinanceOverview = {
   current: PeriodTotals;
   previous: PeriodTotals | null;
-  missingAttachmentsCount: number;
-  unverifiedTransactionsCount: number;
+  needsReviewCount: number;
   currentBalance: number | null;
   lastSyncAt: string | null;
   qontoSyncError: string | null;
@@ -111,11 +152,10 @@ export async function getFinanceOverview(supabase: SupabaseClient, workspaceId: 
   // variation calculée contre une période partielle.
   const canCompare = now.getDate() > 1;
 
-  const [current, previous, { count: missingAttachmentsCount }, { count: unverifiedCount }, { data: accounts }, { data: integration }] = await Promise.all([
+  const [current, previous, { count: needsReviewCount }, { data: accounts }, { data: integration }] = await Promise.all([
     computePeriodTotals(supabase, workspaceId, monthStartIso, tomorrowIso),
     canCompare ? computePeriodTotals(supabase, workspaceId, prevMonthStartIso, monthStartIso) : Promise.resolve(null),
-    supabase.from("finance_transactions").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("attachment_status", "missing"),
-    supabase.from("finance_transactions").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("is_verified", false),
+    supabase.from("finance_transactions").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("needs_review", true),
     supabase.from("finance_bank_accounts").select("current_balance").eq("workspace_id", workspaceId).eq("is_active", true),
     supabase
       .from("workspace_integrations")
@@ -132,8 +172,7 @@ export async function getFinanceOverview(supabase: SupabaseClient, workspaceId: 
   return {
     current,
     previous,
-    missingAttachmentsCount: missingAttachmentsCount ?? 0,
-    unverifiedTransactionsCount: unverifiedCount ?? 0,
+    needsReviewCount: needsReviewCount ?? 0,
     currentBalance,
     lastSyncAt: (integration?.last_sync_at as string | null) ?? null,
     qontoSyncError: integration?.status === "error" ? ((integration.last_error_message as string | null) ?? "Erreur de synchronisation.") : null,
@@ -150,51 +189,21 @@ export type FinanceAlert = {
   href: string;
 };
 
+// Le justificatif manquant et "non vérifiée" ne sont plus mis en avant ici
+// (retiré de la vue principale à la demande de l'utilisateur) — remplacés
+// par la liste "À valider" (getTransactionsToValidate), plus actionnable
+// puisqu'elle porte une vraie suggestion de classification. Le champ
+// attachment_status reste modifiable depuis la fiche transaction.
 /** Uniquement des éléments nécessitant une action réelle — jamais une variation normale. */
 export async function getFinanceAlerts(supabase: SupabaseClient, workspaceId: string): Promise<FinanceAlert[]> {
   const alerts: FinanceAlert[] = [];
 
-  const [{ data: missing }, { data: unverified }, { data: integration }] = await Promise.all([
-    supabase
-      .from("finance_transactions")
-      .select("id, counterparty_name, label, amount, occurred_at")
-      .eq("workspace_id", workspaceId)
-      .eq("attachment_status", "missing")
-      .order("occurred_at", { ascending: false })
-      .limit(5),
-    supabase
-      .from("finance_transactions")
-      .select("id, counterparty_name, label, amount, occurred_at")
-      .eq("workspace_id", workspaceId)
-      .eq("is_verified", false)
-      .order("occurred_at", { ascending: false })
-      .limit(5),
-    supabase.from("workspace_integrations").select("status, last_error_message").eq("workspace_id", workspaceId).eq("status", "error").maybeSingle(),
-  ]);
-
-  for (const tx of missing ?? []) {
-    alerts.push({
-      key: `missing-${tx.id}`,
-      title: tx.counterparty_name || tx.label || "Transaction sans contrepartie",
-      amount: Number(tx.amount),
-      date: tx.occurred_at,
-      reason: "Justificatif manquant",
-      action: "Ajouter le justificatif ou marquer comme sans objet",
-      href: "/finance/transactions?filter=missing_attachments",
-    });
-  }
-
-  for (const tx of unverified ?? []) {
-    alerts.push({
-      key: `unverified-${tx.id}`,
-      title: tx.counterparty_name || tx.label || "Transaction sans contrepartie",
-      amount: Number(tx.amount),
-      date: tx.occurred_at,
-      reason: "Transaction non vérifiée",
-      action: "Catégoriser et vérifier la transaction",
-      href: "/finance/transactions?filter=unverified",
-    });
-  }
+  const { data: integration } = await supabase
+    .from("workspace_integrations")
+    .select("status, last_error_message")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "error")
+    .maybeSingle();
 
   if (integration) {
     alerts.push({

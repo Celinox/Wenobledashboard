@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
+import { assertPeriodEditable } from "./periods";
 import type { AttachmentStatus, EbitdaTreatment, FinanceCategoryType, RecurrenceType } from "./types";
 
 function revalidateFinance() {
@@ -51,6 +52,14 @@ export async function categorizeTransaction(formData: FormData) {
   if (!id) return { error: "Transaction invalide." };
 
   const { supabase, workspace } = await requireActiveWorkspace();
+  const { data: tx } = await supabase.from("finance_transactions").select("occurred_at").eq("id", id).eq("workspace_id", workspace.id).maybeSingle();
+  if (!tx) return { error: "Transaction introuvable." };
+  try {
+    await assertPeriodEditable(supabase, workspace.id, tx.occurred_at as string);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Mois clôturé." };
+  }
+
   const { error } = await supabase.from("finance_transactions").update({ category_id: categoryId }).eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
@@ -79,6 +88,14 @@ export async function toggleTransactionVerified(formData: FormData) {
   if (!id) return { error: "Transaction invalide." };
 
   const { supabase, workspace } = await requireActiveWorkspace();
+  const { data: tx } = await supabase.from("finance_transactions").select("occurred_at").eq("id", id).eq("workspace_id", workspace.id).maybeSingle();
+  if (!tx) return { error: "Transaction introuvable." };
+  try {
+    await assertPeriodEditable(supabase, workspace.id, tx.occurred_at as string);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Mois clôturé." };
+  }
+
   const { error } = await supabase.from("finance_transactions").update({ is_verified: verified }).eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
@@ -96,6 +113,12 @@ export async function createManualTransaction(formData: FormData) {
   }
 
   const { supabase, workspace } = await requireActiveWorkspace();
+  try {
+    await assertPeriodEditable(supabase, workspace.id, occurredAt);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Mois clôturé." };
+  }
+
   const { error } = await supabase.from("finance_transactions").insert({
     workspace_id: workspace.id,
     source: "manual",

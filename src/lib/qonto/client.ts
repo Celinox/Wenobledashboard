@@ -4,17 +4,22 @@
 
 const QONTO_API_BASE = "https://thirdparty.qonto.com/v2";
 
-async function qontoFetch<T>(path: string, accessToken: string): Promise<T> {
+// `authHeader` est la valeur complète de l'en-tête Authorization — soit
+// `Bearer <access_token>` (flux OAuth2 Partner, nécessite une app approuvée
+// par Qonto), soit `<login>:<clé secrète>` (clé API classique, sans le mot
+// "Bearer" ni encodage Base64 — Qonto documente ce format littéral). Les
+// deux méthodes tapent les mêmes endpoints /v2, donc un seul client suffit.
+async function qontoFetch<T>(path: string, authHeader: string): Promise<T> {
   const res = await fetch(`${QONTO_API_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: authHeader, "Content-Type": "application/json" },
   });
   if (!res.ok) throw new Error(`Appel Qonto échoué (${res.status}) sur ${path}.`);
   return res.json() as Promise<T>;
 }
 
 /** Identifiant de l'organisation Qonto — utilisé pour faire correspondre un webhook entrant à la bonne connexion workspace, sans dépendre du nom du compte. */
-export async function fetchQontoOrganizationId(accessToken: string): Promise<string> {
-  const data = await qontoFetch<{ organization: { id: string } }>("/organization", accessToken);
+export async function fetchQontoOrganizationId(authHeader: string): Promise<string> {
+  const data = await qontoFetch<{ organization: { id: string } }>("/organization", authHeader);
   return data.organization.id;
 }
 
@@ -26,10 +31,10 @@ export type QontoAccount = {
   balance: number;
 };
 
-export async function fetchQontoAccounts(accessToken: string): Promise<QontoAccount[]> {
+export async function fetchQontoAccounts(authHeader: string): Promise<QontoAccount[]> {
   const data = await qontoFetch<{ organization: { bank_accounts: Array<{ id: string; name: string; iban: string | null; currency: string; balance: string }> } }>(
     "/organization",
-    accessToken
+    authHeader
   );
   return (data.organization?.bank_accounts ?? []).map((a) => ({
     id: a.id,
@@ -53,10 +58,8 @@ export type QontoTransaction = {
   attachment_ids: string[];
 };
 
-export async function fetchQontoTransactions(accessToken: string, bankAccountId: string): Promise<QontoTransaction[]> {
-  const params = new URLSearchParams({ bank_account_id: bankAccountId, per_page: "100" });
-  const data = await qontoFetch<{ transactions: Array<Record<string, unknown>> }>(`/transactions?${params.toString()}`, accessToken);
-  return (data.transactions ?? []).map((t) => ({
+function mapQontoTransaction(t: Record<string, unknown>): QontoTransaction {
+  return {
     id: t.transaction_id as string,
     side: t.side as "credit" | "debit",
     amount: Number(t.amount),
@@ -67,5 +70,45 @@ export async function fetchQontoTransactions(accessToken: string, bankAccountId:
     note: (t.note as string | null) ?? null,
     vat_amount: t.vat_amount != null ? Number(t.vat_amount) : null,
     attachment_ids: (t.attachment_ids as string[]) ?? [],
-  }));
+  };
+}
+
+// Plafond de sécurité — jamais boucler indéfiniment sur une anomalie API
+// (ex. `meta.next_page` qui ne redevient jamais `null`). 50 pages à 100 par
+// page = 5000 transactions, largement suffisant pour un mois réel.
+const MAX_PAGES = 50;
+
+/**
+ * Récupère RÉELLEMENT toutes les transactions correspondant aux critères —
+ * suit la pagination Qonto (`meta.next_page`/`meta.total_pages`) jusqu'à
+ * épuisement, ne considère jamais la première page comme la totalité. Les
+ * bornes de dates (`settledAtFrom`/`settledAtTo`, ISO 8601) sont optionnelles
+ * — omises, Qonto renvoie ses transactions les plus récentes par défaut.
+ */
+export async function fetchQontoTransactions(
+  authHeader: string,
+  bankAccountId: string,
+  range?: { settledAtFrom?: string; settledAtTo?: string }
+): Promise<QontoTransaction[]> {
+  const results: QontoTransaction[] = [];
+  let page = 1;
+
+  while (page <= MAX_PAGES) {
+    const params = new URLSearchParams({ bank_account_id: bankAccountId, per_page: "100", current_page: String(page) });
+    if (range?.settledAtFrom) params.set("settled_at_from", range.settledAtFrom);
+    if (range?.settledAtTo) params.set("settled_at_to", range.settledAtTo);
+
+    const data = await qontoFetch<{ transactions: Array<Record<string, unknown>>; meta?: { current_page: number; next_page: number | null; total_pages: number } }>(
+      `/transactions?${params.toString()}`,
+      authHeader
+    );
+
+    results.push(...(data.transactions ?? []).map(mapQontoTransaction));
+
+    const nextPage = data.meta?.next_page ?? null;
+    if (!nextPage) break;
+    page = nextPage;
+  }
+
+  return results;
 }

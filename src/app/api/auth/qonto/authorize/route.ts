@@ -15,7 +15,17 @@ export async function GET(request: Request) {
 
   const state = randomBytes(24).toString("hex");
   const cookieStore = await cookies();
-  cookieStore.set("qonto_oauth_state", state, { httpOnly: true, secure: true, sameSite: "lax", maxAge: 600, path: "/" });
+  // `secure: true` est ignoré silencieusement par le navigateur sur
+  // http://localhost — sans ce garde, le cookie d'état n'est jamais posé en
+  // dev local et l'échange OAuth échoue toujours avec "invalid_state".
+  const isHttps = new URL(request.url).protocol === "https:";
+  cookieStore.set("qonto_oauth_state", state, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: "lax",
+    maxAge: 600,
+    path: "/",
+  });
 
   return NextResponse.redirect(buildQontoAuthUrl(state));
 }

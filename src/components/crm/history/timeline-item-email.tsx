@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Mail, ArrowDownLeft, ArrowUpRight, Paperclip } from "lucide-react";
+import { Mail, ArrowDownLeft, ArrowUpRight, Paperclip, Reply } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { CommunicationEmail } from "@/lib/crm/types";
 import { formatDateTime } from "../activity-feed";
 import { AssociateDealControl } from "./associate-deal-control";
+import { EmailComposeDialog } from "./email-compose-dialog";
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} o`;
@@ -70,6 +72,7 @@ export function TimelineItemEmail({
   onAssociated?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [showReply, setShowReply] = useState(false);
   const latest = thread[thread.length - 1];
   const isInbound = latest.direction === "inbound";
 
@@ -130,9 +133,26 @@ export function TimelineItemEmail({
                 <EmailMessage key={email.id} email={email} />
               ))}
             </div>
+            {latest.prospect_id && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowReply(true)}>
+                <Reply className="size-3.5" /> Répondre
+              </Button>
+            )}
           </div>
         </SheetContent>
       </Sheet>
+
+      {latest.prospect_id && (
+        <EmailComposeDialog
+          open={showReply}
+          onOpenChange={setShowReply}
+          prospectId={latest.prospect_id}
+          dealId={latest.deal_id}
+          defaultTo={[isInbound ? latest.from_address : latest.to_addresses[0]].filter(Boolean)}
+          replyThreadId={latest.thread_id ?? latest.id}
+          onSent={onAssociated}
+        />
+      )}
     </>
   );
 }

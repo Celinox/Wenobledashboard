@@ -33,6 +33,7 @@ import {
   Timer,
   Settings,
   History,
+  Mail,
   type LucideIcon,
 } from "lucide-react";
 
@@ -129,8 +130,13 @@ export const navModules: NavModule[] = [
     defaultHref: "/finance",
     children: [
       { href: "/finance", label: "Vue d'ensemble", icon: LayoutDashboard },
+      { href: "/finance/analyse-mensuelle", label: "Analyse mensuelle", icon: BarChart3 },
+      { href: "/finance/tendances", label: "Tendances", icon: TrendingUp },
+      { href: "/finance/historique", label: "Historique", icon: History },
       { href: "/finance/transactions", label: "Transactions", icon: ArrowLeftRight },
       { href: "/finance/charges", label: "Charges", icon: FileText },
+      { href: "/finance/charges-recurrentes", label: "Charges récurrentes", icon: Repeat },
+      { href: "/finance/previsionnel", label: "Prévisionnel", icon: LayoutDashboard },
       { href: "/finance/parametres", label: "Paramètres financiers", icon: SlidersHorizontal },
     ],
   },
@@ -181,6 +187,7 @@ export const navModules: NavModule[] = [
       { href: "/parametres/roles", label: "Rôles et permissions", icon: KeyRound },
       { href: "/parametres/audit", label: "Journal d'audit", icon: ScrollText },
       { href: "/parametres/connexions", label: "Connexions", icon: Plug },
+      { href: "/parametres/email", label: "E-mail", icon: Mail },
       { href: "/parametres/securite", label: "Sécurité", icon: ShieldCheck },
       { href: "/parametres/donnees", label: "Données", icon: Database },
       { href: "/parametres/facturation", label: "Facturation", icon: CreditCard },

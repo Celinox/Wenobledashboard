@@ -141,6 +141,7 @@ export type EmailAttachment = {
 
 export type CommunicationEmail = {
   id: string;
+  workspace_id?: string;
   source: "email";
   external_id: string | null;
   sync_status: SyncStatus;
@@ -155,8 +156,12 @@ export type CommunicationEmail = {
   has_attachments: boolean;
   attachments: EmailAttachment[];
   thread_id: string | null;
+  message_id?: string | null;
   sent_at: string;
-  prospect_id: string;
+  // Nullable : un e-mail entrant réel dont l'expéditeur ne correspond à
+  // aucun prospect existant est quand même conservé (jamais de prospect
+  // fabriqué juste parce qu'une adresse apparaît) — voir migration 0046.
+  prospect_id: string | null;
   deal_id: string | null;
   deal_association_status: DealAssociationStatus;
 };

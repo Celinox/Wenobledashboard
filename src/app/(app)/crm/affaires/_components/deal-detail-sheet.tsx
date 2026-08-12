@@ -508,6 +508,16 @@ export function DealDetailSheet({
                   )}
                   <HistorySection
                     prospectId={deal.prospect?.id}
+                    prospectEmail={deal.prospect?.email}
+                    templateContext={{
+                      prenom: deal.prospect?.first_name,
+                      nom: deal.prospect?.last_name,
+                      entreprise: deal.prospect?.company,
+                      affaire: deal.name,
+                      montant: deal.amount != null ? String(deal.amount) : null,
+                      responsable: ownerName,
+                      etape: stages.find((s) => s.id === deal.stage_id)?.name ?? null,
+                    }}
                     deals={prospectDeals}
                     currentDealId={deal.id}
                     activities={activities}

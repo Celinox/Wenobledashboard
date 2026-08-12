@@ -4,6 +4,7 @@ import { QontoApiAdapter } from "./qonto";
 import { FirefliesApiAdapter } from "./fireflies";
 import { UbersuggestApiAdapter } from "./ubersuggest";
 import { ClaudeApiAdapter } from "./claude";
+import { ResendEmailAdapter } from "@/lib/email/adapters/resend";
 
 // Point d'entrée unique pour retrouver l'adaptateur d'un fournisseur —
 // ajouter un nouveau logiciel se limite à écrire son adaptateur puis
@@ -15,6 +16,7 @@ const registry: Record<string, ApiAdapter> = {
   fireflies: new FirefliesApiAdapter(),
   ubersuggest: new UbersuggestApiAdapter(),
   claude: new ClaudeApiAdapter(),
+  resend: new ResendEmailAdapter(),
 };
 
 export function getAdapter(providerSlug: string): ApiAdapter | null {

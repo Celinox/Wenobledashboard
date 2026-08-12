@@ -327,6 +327,12 @@ export function ProspectDetailSheet({
               )}
               <HistorySection
                 prospectId={prospect.id}
+                prospectEmail={prospect.email}
+                templateContext={{
+                  prenom: prospect.first_name,
+                  nom: prospect.last_name,
+                  entreprise: prospect.company,
+                }}
                 deals={linkedDeals.map((d) => ({ id: d.id, name: d.name }))}
                 activities={activities}
                 nextAction={
