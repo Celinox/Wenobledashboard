@@ -38,6 +38,20 @@ function revalidatePortal(projectId: string) {
   revalidatePath(`/projets-clients/projets/${projectId}`);
 }
 
+/**
+ * Vérifie qu'un projet client appartient bien au workspace de l'acteur —
+ * sans ce contrôle, un membre du workspace A ayant la permission `portal.*`
+ * (valide sur A) peut agir sur le portail d'un projet du workspace B en
+ * fournissant simplement son UUID (faille corrigée — audit sécurité). À
+ * appeler avant toute création qui ne peut pas être bornée par un simple
+ * `.eq("workspace_id", ...)` sur une mise à jour (insert, ou lecture agrégée
+ * comme la prévisualisation).
+ */
+async function assertProjectInWorkspace(supabase: SupabaseClient, projectId: string, workspaceId: string): Promise<boolean> {
+  const { data } = await supabase.from("client_projects").select("id").eq("id", projectId).eq("workspace_id", workspaceId).maybeSingle();
+  return Boolean(data);
+}
+
 export async function setPortalStatus(formData: FormData) {
   const projectId = String(formData.get("projectId") ?? "");
   const status = String(formData.get("status") ?? "") as PortalStatus;
@@ -46,10 +60,11 @@ export async function setPortalStatus(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.activate");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
-  const { data: existing } = await supabase.from("client_project_portals").select("id").eq("project_id", projectId).maybeSingle();
+  const { data: existing } = await supabase.from("client_project_portals").select("id").eq("project_id", projectId).eq("workspace_id", workspace.id).maybeSingle();
   const { error } = existing
-    ? await supabase.from("client_project_portals").update({ status }).eq("id", existing.id)
+    ? await supabase.from("client_project_portals").update({ status }).eq("id", existing.id).eq("workspace_id", workspace.id)
     : await supabase.from("client_project_portals").insert({ workspace_id: workspace.id, project_id: projectId, status });
   if (error) return { error: error.message };
 
@@ -65,6 +80,7 @@ export async function updatePortalAppearance(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.configure");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
   const values = {
     workspace_id: workspace.id,
@@ -76,9 +92,9 @@ export async function updatePortalAppearance(formData: FormData) {
     cover_image_url: String(formData.get("coverImageUrl") ?? "").trim() || null,
   };
 
-  const { data: existing } = await supabase.from("client_project_portals").select("id").eq("project_id", projectId).maybeSingle();
+  const { data: existing } = await supabase.from("client_project_portals").select("id").eq("project_id", projectId).eq("workspace_id", workspace.id).maybeSingle();
   const { error } = existing
-    ? await supabase.from("client_project_portals").update(values).eq("id", existing.id)
+    ? await supabase.from("client_project_portals").update(values).eq("id", existing.id).eq("workspace_id", workspace.id)
     : await supabase.from("client_project_portals").insert(values);
   if (error) return { error: error.message };
 
@@ -93,34 +109,39 @@ export async function publishPortalChanges(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.publish");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
   await supabase
     .from("client_project_tasks")
     .update({ publication_status: "published" })
     .eq("project_id", projectId)
+    .eq("workspace_id", workspace.id)
     .eq("client_visibility", "client")
     .eq("publication_status", "draft");
   await supabase
     .from("client_project_milestones")
     .update({ publication_status: "published" })
     .eq("project_id", projectId)
+    .eq("workspace_id", workspace.id)
     .eq("client_visibility", "client")
     .eq("publication_status", "draft");
   await supabase
     .from("client_project_documents")
     .update({ publication_status: "published" })
     .eq("project_id", projectId)
+    .eq("workspace_id", workspace.id)
     .eq("client_visibility", "client")
     .eq("publication_status", "draft");
   await supabase
     .from("client_project_timeline_events")
     .update({ publication_status: "published", published_at: new Date().toISOString() })
     .eq("project_id", projectId)
+    .eq("workspace_id", workspace.id)
     .eq("publication_status", "draft");
 
-  const { data: existing } = await supabase.from("client_project_portals").select("id").eq("project_id", projectId).maybeSingle();
+  const { data: existing } = await supabase.from("client_project_portals").select("id").eq("project_id", projectId).eq("workspace_id", workspace.id).maybeSingle();
   const values = { last_published_at: new Date().toISOString(), published_by_user_id: user.id };
-  if (existing) await supabase.from("client_project_portals").update(values).eq("id", existing.id);
+  if (existing) await supabase.from("client_project_portals").update(values).eq("id", existing.id).eq("workspace_id", workspace.id);
   else await supabase.from("client_project_portals").insert({ workspace_id: workspace.id, project_id: projectId, ...values });
 
   await logProjectActivity(supabase, workspace.id, projectId, "project", projectId, "portal_published", user.id);
@@ -145,7 +166,7 @@ export async function setTaskClientVisibility(formData: FormData) {
   if (formData.has("clientActionNeeded")) values.client_action_needed = String(formData.get("clientActionNeeded") ?? "").trim() || null;
   if (clientVisibility === "internal") values.publication_status = "draft";
 
-  const { error } = await supabase.from("client_project_tasks").update(values).eq("id", taskId).eq("project_id", projectId);
+  const { error } = await supabase.from("client_project_tasks").update(values).eq("id", taskId).eq("project_id", projectId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   if (clientVisibility === "client") {
@@ -170,7 +191,7 @@ export async function setMilestoneClientVisibility(formData: FormData) {
   if (formData.has("clientDescription")) values.client_description = String(formData.get("clientDescription") ?? "").trim() || null;
   if (clientVisibility === "internal") values.publication_status = "draft";
 
-  const { error } = await supabase.from("client_project_milestones").update(values).eq("id", milestoneId).eq("project_id", projectId);
+  const { error } = await supabase.from("client_project_milestones").update(values).eq("id", milestoneId).eq("project_id", projectId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   revalidatePortal(projectId);
@@ -190,7 +211,7 @@ export async function setDocumentClientVisibility(formData: FormData) {
   const values: Record<string, unknown> = { client_visibility: clientVisibility };
   if (clientVisibility === "internal") values.publication_status = "draft";
 
-  const { error } = await supabase.from("client_project_documents").update(values).eq("id", documentId).eq("project_id", projectId);
+  const { error } = await supabase.from("client_project_documents").update(values).eq("id", documentId).eq("project_id", projectId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   if (clientVisibility === "client") {
@@ -209,6 +230,7 @@ export async function createTimelineEvent(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.configure");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
   const { error } = await supabase.from("client_project_timeline_events").insert({
     workspace_id: workspace.id,
@@ -240,7 +262,8 @@ export async function publishTimelineEvent(formData: FormData) {
     .from("client_project_timeline_events")
     .update({ publication_status: "published", published_at: new Date().toISOString() })
     .eq("id", eventId)
-    .eq("project_id", projectId);
+    .eq("project_id", projectId)
+    .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   revalidatePortal(projectId);
@@ -256,7 +279,7 @@ export async function deleteTimelineEvent(formData: FormData) {
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.configure");
   if (denied) return { error: denied };
 
-  const { error } = await supabase.from("client_project_timeline_events").delete().eq("id", eventId).eq("project_id", projectId);
+  const { error } = await supabase.from("client_project_timeline_events").delete().eq("id", eventId).eq("project_id", projectId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   revalidatePortal(projectId);
@@ -272,6 +295,7 @@ export async function createApprovalRequest(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.approval.request");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
   const { error } = await supabase.from("client_project_approvals").insert({
     workspace_id: workspace.id,
@@ -305,6 +329,7 @@ export async function invitePortalContact(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.invite");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
   const { data: existingMember } = await supabase
     .from("client_project_portal_members")
@@ -362,7 +387,7 @@ export async function changePortalContactRole(formData: FormData) {
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.invite");
   if (denied) return { error: denied };
 
-  const { error } = await supabase.from("client_project_portal_members").update({ role }).eq("id", memberId);
+  const { error } = await supabase.from("client_project_portal_members").update({ role }).eq("id", memberId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   revalidatePortal(projectId);
@@ -374,7 +399,7 @@ async function setPortalMemberStatus(memberId: string, projectId: string, status
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.suspend_access");
   if (denied) return { error: denied };
 
-  const { error } = await supabase.from("client_project_portal_members").update({ status }).eq("id", memberId);
+  const { error } = await supabase.from("client_project_portal_members").update({ status }).eq("id", memberId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
   revalidatePortal(projectId);
@@ -412,6 +437,7 @@ export async function getPortalPreviewData(projectId: string) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const denied = await requirePermission(supabase, workspace.id, user.id, "portal.configure");
   if (denied) return { error: denied };
+  if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
   const [overview, timeline, milestones, tasks, documents, approvals] = await Promise.all([
     getPortalProjectOverview(supabase, projectId),

@@ -87,6 +87,9 @@ export async function moveDealStage(params: {
 
   const toStage = await fetchStage(supabase, toStageId, workspace.id);
   if (!toStage) return { error: "Étape cible introuvable." };
+  // Idempotent : un drag-and-drop répété ou un double-submit vers l'étape déjà
+  // active ne doit pas dupliquer la transition/activité dans l'historique.
+  if (deal.stage_id === toStageId) return { success: true };
 
   // La source du R1 est obligatoire pour pouvoir analyser l'origine des rendez-vous
   // commerciaux — on ne redemande rien si elle est déjà renseignée sur l'affaire.

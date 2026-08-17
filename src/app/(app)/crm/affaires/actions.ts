@@ -404,14 +404,31 @@ export async function updateDeal(formData: FormData) {
 
   const { data: before } = await supabase
     .from("deals")
-    .select("stage_id, owner_id, status, amount, source, pipeline_stages!deals_stage_id_fkey(name)")
+    .select("stage_id, owner_id, status, amount, source, current_phase, pipeline_stages!deals_stage_id_fkey(name)")
     .eq("id", id)
     .eq("workspace_id", workspace.id)
     .single();
 
+  // Le formulaire générique ne touche que la colonne legacy `status` — sans
+  // ce miroir, une affaire éditée ici (Select "Gagnée"/"Perdue" quand l'étape
+  // n'est pas verrouillée) désynchronise crm_status/sales_status, qui pilotent
+  // l'Historique CRM et les Statistiques Vente (faille corrigée, cf. audit).
+  const statusChanged = before && before.status !== fields.status;
+  const mirrorFields: Record<string, unknown> = {};
+  if (statusChanged) {
+    const now = new Date().toISOString();
+    if (before!.current_phase === "sales") {
+      mirrorFields.sales_status = fields.status;
+      mirrorFields.sales_closed_at = fields.status === "open" ? null : now;
+    } else {
+      mirrorFields.crm_status = fields.status;
+      mirrorFields.crm_closed_at = fields.status === "open" ? null : now;
+    }
+  }
+
   const { error } = await supabase
     .from("deals")
-    .update(fields)
+    .update({ ...fields, ...mirrorFields })
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error?.code === "42703") {
@@ -503,9 +520,29 @@ export async function setDealStatus(formData: FormData) {
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
+  const { data: before } = await supabase
+    .from("deals")
+    .select("status, current_phase")
+    .eq("id", id)
+    .eq("workspace_id", workspace.id)
+    .single();
+  if (before && before.status === status) return { success: true };
+
+  const mirrorFields: Record<string, unknown> = {};
+  if (before) {
+    const now = new Date().toISOString();
+    if (before.current_phase === "sales") {
+      mirrorFields.sales_status = status;
+      mirrorFields.sales_closed_at = status === "open" ? null : now;
+    } else {
+      mirrorFields.crm_status = status;
+      mirrorFields.crm_closed_at = status === "open" ? null : now;
+    }
+  }
+
   const { error } = await supabase
     .from("deals")
-    .update({ status })
+    .update({ status, ...mirrorFields })
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
@@ -810,6 +847,11 @@ export async function importDeals(
       source: row.source?.trim() || null,
       estimated_close_date: row.estimatedCloseDate?.trim() || null,
       status: row.status?.trim() || "open",
+      // Import ciblant toujours le pipeline CRM (current_phase par défaut
+      // "crm") : sans ce miroir, une ligne importée "Gagnée"/"Perdue" resterait
+      // crm_status="open" (valeur par défaut colonne) et n'apparaîtrait jamais
+      // dans l'Historique CRM qui filtre sur crm_status/crm_loss_reason.
+      crm_status: row.status?.trim() || "open",
       note: row.note?.trim() || null,
       workspace_id: workspace.id,
     });

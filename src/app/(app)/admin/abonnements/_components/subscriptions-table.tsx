@@ -213,6 +213,14 @@ export function SubscriptionsTable({
                   key={sub.id}
                   className="cursor-pointer border-b border-border last:border-0 hover:bg-surface-subtle"
                   onClick={() => setSelected(sub)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelected(sub);
+                    }
+                  }}
                 >
                   <td className="px-3 py-2">
                     {sub.prospect ? `${sub.prospect.first_name} ${sub.prospect.last_name}` : "—"}

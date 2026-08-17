@@ -25,8 +25,13 @@ export function MonthView({
   const weeks: Date[][] = [];
   for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
 
+  // En dessous de 640px (~7 colonnes trop compressées pour rester lisibles),
+  // la grille conserve une largeur minimale et défile horizontalement plutôt
+  // que d'écraser les cellules jusqu'à l'illisible (responsive corrigé, cf.
+  // audit — le module Calendrier n'avait quasiment aucune classe responsive).
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <div className="min-w-[560px]">
       <div className="grid grid-cols-7 border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground">
         {["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"].map((d) => (
           <div key={d} className="px-2 py-1.5 text-center">
@@ -73,6 +78,7 @@ export function MonthView({
           })}
         </div>
       ))}
+      </div>
     </div>
   );
 }

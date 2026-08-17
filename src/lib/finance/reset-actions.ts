@@ -1,8 +1,8 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireFinanceAdmin } from "./permissions";
 import { hasAnyValidatedPeriod } from "./periods";
+import { revalidateAllFinancePaths } from "./finance-engine";
 import { getQontoConnection } from "@/lib/qonto/actions";
 import { syncQontoForConnection } from "@/lib/qonto/sync";
 
@@ -66,11 +66,7 @@ export async function resetSyncedTransactions(formData: FormData) {
     syncSummary = "error" in result ? { error: result.error } : { fetched: result.fetched, created: result.created, known: result.known };
   }
 
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
-  revalidatePath("/finance/historique");
-  revalidatePath("/finance/analyse-mensuelle");
-  revalidatePath("/finance/parametres");
+  revalidateAllFinancePaths();
 
   return { success: true, deletedCount: count ?? 0, syncSummary };
 }

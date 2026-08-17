@@ -1,6 +1,7 @@
 import {
   Home,
   Briefcase,
+  LifeBuoy,
   Users,
   ListChecks,
   TrendingUp,
@@ -122,6 +123,12 @@ export const navModules: NavModule[] = [
     label: "Calendrier",
     icon: Calendar,
     defaultHref: "/calendrier",
+  },
+  {
+    id: "support",
+    label: "Support",
+    icon: LifeBuoy,
+    defaultHref: "/support",
   },
   {
     id: "finance",

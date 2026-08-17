@@ -111,17 +111,44 @@ export async function getEventOccurrences(supabase: SupabaseClient, calendarIds:
   if (calendarIds.length === 0) return [];
   const from = new Date(fromIso);
   const to = new Date(toIso);
+  const fromDateOnly = fromIso.slice(0, 10);
 
-  const { data, error } = await supabase
+  // Filtrée en base plutôt qu'en JS après un chargement complet de la table
+  // (faille de performance corrigée, cf. audit) : deux requêtes bornées au
+  // lieu d'un unique `.or()` à trois niveaux d'imbrication, plus sûr à écrire
+  // correctement et à faire évoluer.
+  // 1) Événements simples + occurrences override : bornés par chevauchement
+  //    réel avec la plage demandée.
+  const simpleEvents = supabase
     .from("calendar_events")
     .select(EVENT_SELECT)
     .in("calendar_id", calendarIds)
-    .is("cancelled_at", null);
-  if (error) {
-    if (isMissingTableError(error.code) || isMissingColumnError(error.code)) return [];
-    throw error;
+    .is("cancelled_at", null)
+    .is("recurrence_rule", null)
+    .lte("starts_at", toIso)
+    .gte("ends_at", fromIso);
+  // 2) Séries récurrentes : la série ne peut produire d'occurrence dans la
+  //    plage que si elle a commencé avant la fin de la plage et n'est pas
+  //    terminée (recurrence_until) avant son début.
+  const recurringSeries = supabase
+    .from("calendar_events")
+    .select(EVENT_SELECT)
+    .in("calendar_id", calendarIds)
+    .is("cancelled_at", null)
+    .not("recurrence_rule", "is", null)
+    .lte("starts_at", toIso)
+    .or(`recurrence_until.is.null,recurrence_until.gte.${fromDateOnly}`);
+
+  const [simpleResult, recurringResult] = await Promise.all([simpleEvents, recurringSeries]);
+  if (simpleResult.error) {
+    if (isMissingTableError(simpleResult.error.code) || isMissingColumnError(simpleResult.error.code)) return [];
+    throw simpleResult.error;
   }
-  const events = ((data ?? []) as unknown as Record<string, unknown>[]).map(mapEvent);
+  if (recurringResult.error) {
+    if (isMissingTableError(recurringResult.error.code) || isMissingColumnError(recurringResult.error.code)) return [];
+    throw recurringResult.error;
+  }
+  const events = ([...(simpleResult.data ?? []), ...(recurringResult.data ?? [])] as unknown as Record<string, unknown>[]).map(mapEvent);
 
   const overridesByParent = new Map<string, CalendarEvent[]>();
   const baseEvents: CalendarEvent[] = [];

@@ -6,6 +6,7 @@
 // pas de solde quotidien), toujours étiquetée "Calculé" dans l'UI.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getMonthlySeries, getMonthSummary, toLocalIsoDate, type MonthlySummary } from "./monthly-analytics";
+import { EBITDA_INCLUDED_TREATMENT } from "./finance-engine";
 
 export type RangePreset = "3M" | "6M" | "12M" | "24M" | "YTD" | "ALL";
 
@@ -206,7 +207,7 @@ export async function getKpiTransactions(
     kpi === "ebitda"
       ? rows.filter((r) => {
           const category = Array.isArray(r.category) ? r.category[0] : r.category;
-          return category?.ebitda_treatment === "included";
+          return category?.ebitda_treatment === EBITDA_INCLUDED_TREATMENT;
         })
       : rows;
 

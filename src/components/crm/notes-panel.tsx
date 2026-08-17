@@ -146,6 +146,8 @@ export function NotesPanel({
                     size="icon"
                     className="size-6"
                     onClick={() => handleDelete(note.id)}
+                    aria-label="Supprimer la note"
+                    title="Supprimer"
                   >
                     <Trash2 className="size-3.5 text-destructive" />
                   </Button>

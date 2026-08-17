@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
@@ -105,8 +106,10 @@ export function SalesKanbanBoard({
     activeFilterBadges.push({ key: "owner", label, onRemove: () => setOwnerFilter(OWNER_FILTER_ALL) });
   }
 
+  // KeyboardSensor : faille d'accessibilité corrigée, cf. audit (cf. board CRM Affaires).
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor)
   );
 
   // Même défaut que le board Affaires : ce composant n'est jamais remonté après un

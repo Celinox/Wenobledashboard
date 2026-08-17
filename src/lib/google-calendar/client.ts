@@ -4,8 +4,26 @@
 
 const API_BASE = "https://www.googleapis.com/calendar/v3";
 
+const GOOGLE_TIMEOUT_MS = 15_000;
+
 async function googleFetch<T>(path: string, accessToken: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${accessToken}` } });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), GOOGLE_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(`Appel Google Calendar expiré (> ${GOOGLE_TIMEOUT_MS / 1000}s) sur ${path}.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(`Appel Google Calendar échoué (${res.status}) : ${body.slice(0, 200)}`);

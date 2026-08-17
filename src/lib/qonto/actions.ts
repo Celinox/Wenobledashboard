@@ -1,9 +1,9 @@
 "use server";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { encryptSecret } from "@/lib/integrations/secrets";
+import { revalidateAllFinancePaths } from "@/lib/finance/finance-engine";
 import { fetchQontoOrganizationId } from "./client";
 import { syncQontoForConnection } from "./sync";
 import { buildQontoAuthHeader, type QontoApiKeyCredential } from "./credentials";
@@ -126,8 +126,7 @@ export async function connectQontoApiKeyAction(formData: FormData) {
   const connectionId = await upsertQontoConnection(supabase, workspace.id, "api_key", organizationId, credential);
 
   const syncResult = await syncQontoForConnection(supabase, workspace.id, connectionId);
-  revalidatePath("/finance");
-  revalidatePath("/finance/parametres");
+  revalidateAllFinancePaths();
   if ("error" in syncResult) {
     return { success: true, warning: `Connecté, mais la première synchronisation a échoué : ${syncResult.error}` };
   }
@@ -142,8 +141,7 @@ export async function syncQontoAction() {
   const result = await syncQontoForConnection(supabase, workspace.id, connection.id as string);
   if ("error" in result) return result;
 
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
+  revalidateAllFinancePaths();
   return { success: true };
 }
 
@@ -166,10 +164,7 @@ export async function syncQontoMonthAction(formData: FormData) {
   const result = await syncQontoForConnection(supabase, workspace.id, connection.id as string, range);
   if ("error" in result) return result;
 
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
-  revalidatePath("/finance/historique");
-  revalidatePath("/finance/analyse-mensuelle");
+  revalidateAllFinancePaths();
   return { success: true, month, fetched: result.fetched, created: result.created, known: result.known };
 }
 
@@ -233,10 +228,7 @@ export async function syncQontoHistoryAction(formData: FormData) {
     results.push("error" in result ? { month: monthKey, error: result.error } : { month: monthKey, fetched: result.fetched, created: result.created, known: result.known });
   }
 
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
-  revalidatePath("/finance/historique");
-  revalidatePath("/finance/analyse-mensuelle");
+  revalidateAllFinancePaths();
   return { success: true, results };
 }
 
@@ -246,6 +238,6 @@ export async function disconnectQontoAction() {
   if (!connection) return { error: "Qonto n'est pas connecté." };
 
   await supabase.from("workspace_integrations").update({ status: "disconnected", deleted_at: new Date().toISOString() }).eq("id", connection.id);
-  revalidatePath("/finance");
+  revalidateAllFinancePaths();
   return { success: true };
 }

@@ -20,37 +20,114 @@ export function monthKey(d: Date): string {
 }
 
 /**
+ * Un mois clôturé (finance_periods.status = "validated") a ses figures
+ * gelées dans finance_period_snapshots au moment de la validation — jamais
+ * recalculées après coup (c'est la définition même d'un mois clôturé, cf.
+ * migration 0049). Retourne null si le mois n'est pas validé ou n'a pas de
+ * snapshot, auquel cas l'appelant retombe sur le calcul live habituel.
+ */
+async function getSnapshotSummary(supabase: SupabaseClient, workspaceId: string, monthStart: Date): Promise<MonthlySummary | null> {
+  const monthIso = toLocalIsoDate(monthStart);
+  const { data: period } = await supabase.from("finance_periods").select("id, status").eq("workspace_id", workspaceId).eq("month", monthIso).maybeSingle();
+  if (!period || period.status !== "validated") return null;
+
+  const { data: snapshot } = await supabase
+    .from("finance_period_snapshots")
+    .select("revenue, expenses, fixed_expenses, variable_expenses, ebitda")
+    .eq("period_id", period.id)
+    .order("computed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!snapshot) return null;
+
+  return {
+    month: monthIso,
+    revenue: Number(snapshot.revenue),
+    expenses: Number(snapshot.expenses),
+    fixedExpenses: Number(snapshot.fixed_expenses),
+    variableExpenses: Number(snapshot.variable_expenses),
+    ebitda: Number(snapshot.ebitda),
+    toReviewCount: 0, // un mois validé n'a plus de transaction "à valider" — garanti par validatePeriod
+  };
+}
+
+/** Snapshots des mois validés dans [from, to) — un seul aller-retour pour toute une série, plutôt qu'un appel par mois. */
+async function getSnapshotSummariesInRange(supabase: SupabaseClient, workspaceId: string, fromIso: string, toIso: string): Promise<Map<string, MonthlySummary>> {
+  const { data: periods } = await supabase
+    .from("finance_periods")
+    .select("id, month")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "validated")
+    .gte("month", fromIso)
+    .lt("month", toIso);
+  if (!periods || periods.length === 0) return new Map();
+
+  const { data: snapshots } = await supabase
+    .from("finance_period_snapshots")
+    .select("period_id, revenue, expenses, fixed_expenses, variable_expenses, ebitda")
+    .in("period_id", periods.map((p) => p.id))
+    .order("computed_at", { ascending: false });
+
+  const latestByPeriod = new Map<string, Record<string, unknown>>();
+  for (const s of snapshots ?? []) {
+    if (!latestByPeriod.has(s.period_id as string)) latestByPeriod.set(s.period_id as string, s);
+  }
+
+  const result = new Map<string, MonthlySummary>();
+  for (const p of periods) {
+    const snap = latestByPeriod.get(p.id as string);
+    if (!snap) continue;
+    result.set(p.month as string, {
+      month: p.month as string,
+      revenue: Number(snap.revenue),
+      expenses: Number(snap.expenses),
+      fixedExpenses: Number(snap.fixed_expenses),
+      variableExpenses: Number(snap.variable_expenses),
+      ebitda: Number(snap.ebitda),
+      toReviewCount: 0,
+    });
+  }
+  return result;
+}
+
+/**
  * Série mensuelle calculée côté serveur (RPC `finance_monthly_summary`) —
- * ne reflète que les transactions réellement synchronisées (la synchro
- * Qonto actuelle ne récupère que les 100 dernières transactions par compte,
- * sans pagination — un mois ancien peut donc être incomplet si le compte a
- * beaucoup de mouvements ; ce n'est jamais présenté comme un historique
- * garanti complet).
+ * ne reflète que les transactions réellement synchronisées. Les mois
+ * validés sont remplacés par leur snapshot figé (jamais recalculés live).
  */
 export async function getMonthlySeries(supabase: SupabaseClient, workspaceId: string, monthsBack = 12): Promise<MonthlySummary[]> {
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth() - (monthsBack - 1), 1);
   const to = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const fromIso = toLocalIsoDate(from);
+  const toIso = toLocalIsoDate(to);
 
-  const { data, error } = await supabase.rpc("finance_monthly_summary", {
-    p_workspace_id: workspaceId,
-    p_from: toLocalIsoDate(from),
-    p_to: toLocalIsoDate(to),
-  });
+  const [{ data, error }, snapshots] = await Promise.all([
+    supabase.rpc("finance_monthly_summary", { p_workspace_id: workspaceId, p_from: fromIso, p_to: toIso }),
+    getSnapshotSummariesInRange(supabase, workspaceId, fromIso, toIso),
+  ]);
   if (error) return [];
 
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-    month: r.month as string,
-    revenue: Number(r.revenue),
-    expenses: Number(r.expenses),
-    fixedExpenses: Number(r.fixed_expenses),
-    variableExpenses: Number(r.variable_expenses),
-    ebitda: Number(r.ebitda),
-    toReviewCount: Number(r.to_review_count),
-  }));
+  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
+    const month = r.month as string;
+    const snapshot = snapshots.get(month);
+    if (snapshot) return snapshot;
+    return {
+      month,
+      revenue: Number(r.revenue),
+      expenses: Number(r.expenses),
+      fixedExpenses: Number(r.fixed_expenses),
+      variableExpenses: Number(r.variable_expenses),
+      ebitda: Number(r.ebitda),
+      toReviewCount: Number(r.to_review_count),
+    };
+  });
 }
 
 export async function getMonthSummary(supabase: SupabaseClient, workspaceId: string, monthStart: Date): Promise<MonthlySummary> {
+  const snapshot = await getSnapshotSummary(supabase, workspaceId, monthStart);
+  if (snapshot) return snapshot;
+
   const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1);
   const { data, error } = await supabase.rpc("finance_monthly_summary", {
     p_workspace_id: workspaceId,

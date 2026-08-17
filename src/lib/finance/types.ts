@@ -125,6 +125,7 @@ export type FinanceExpense = {
   payment_date: string | null;
   recurrence_type: RecurrenceType;
   status: FinanceExpenseStatus;
+  reconciled_at: string | null;
 };
 
 export const EXPENSE_STATUS_LABELS: Record<FinanceExpenseStatus, string> = {

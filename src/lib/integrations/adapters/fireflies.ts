@@ -5,6 +5,15 @@ import type { ApiAdapter, ApiCredentials } from "./types";
 import type { ConnectionTestResult } from "../types";
 
 const GRAPHQL_URL = "https://api.fireflies.ai/graphql";
+const FIREFLIES_TIMEOUT_MS = 15_000;
+
+// Sans timeout, un fetch() qui ne répond jamais bloque indéfiniment la
+// requête serveur qui l'appelle (import CRM, recherche de réunions).
+function firefliesFetch(init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FIREFLIES_TIMEOUT_MS);
+  return fetch(GRAPHQL_URL, { ...init, signal: controller.signal }).finally(() => clearTimeout(timeout));
+}
 
 export class FirefliesApiAdapter implements ApiAdapter {
   readonly providerSlug = "fireflies";
@@ -23,7 +32,7 @@ export class FirefliesApiAdapter implements ApiAdapter {
     const startedAt = Date.now();
     let response: Response;
     try {
-      response = await fetch(GRAPHQL_URL, {
+      response = await firefliesFetch({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -163,7 +172,7 @@ export class FirefliesApiAdapter implements ApiAdapter {
 
     let response: Response;
     try {
-      response = await fetch(GRAPHQL_URL, {
+      response = await firefliesFetch({
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({

@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { isMissingTableError } from "@/lib/supabase/errors";
 import { validateReparent } from "@/lib/task-hierarchy/reparent";
+import { syncTaskCalendarEvent } from "@/lib/productivity/calendar-sync";
 import {
   isDependencySatisfied,
   type BlockerSeverity,
@@ -632,6 +633,43 @@ export async function deleteClientProjectTask(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!before) return { error: "Tâche introuvable." };
+
+  // Nettoyage des tâches Productivity personnelles ouvertes via "Commencer la
+  // tâche" (liaison polymorphe linked_entity_type/id, pas de FK possible) —
+  // sans ça, la suppression laisse une tâche fantôme dans l'agenda de
+  // l'utilisateur pour une tâche projet qui n'existe plus (faille corrigée,
+  // cf. audit). Archivée plutôt que supprimée pour préserver l'historique de
+  // temps pointé ; l'événement calendrier lié est annulé via le même chemin
+  // que l'archivage manuel d'une tâche Productivity.
+  const { data: linkedProductivityTasks } = await supabase
+    .from("productivity_tasks")
+    .select("id, title, owner_user_id, planned_date, planned_time, estimated_minutes, calendar_sync_enabled")
+    .eq("workspace_id", workspace.id)
+    .eq("linked_entity_type", "client_project_task")
+    .eq("linked_entity_id", id)
+    .is("archived_at", null);
+
+  if (linkedProductivityTasks && linkedProductivityTasks.length > 0) {
+    await supabase
+      .from("productivity_tasks")
+      .update({ archived_at: new Date().toISOString() })
+      .in(
+        "id",
+        linkedProductivityTasks.map((t) => t.id as string)
+      );
+    for (const t of linkedProductivityTasks) {
+      await syncTaskCalendarEvent(supabase, workspace.id, {
+        id: t.id as string,
+        title: t.title as string,
+        owner_user_id: t.owner_user_id as string,
+        status: "cancelled",
+        planned_date: t.planned_date as string | null,
+        planned_time: t.planned_time as string | null,
+        estimated_minutes: t.estimated_minutes as number | null,
+        calendar_sync_enabled: t.calendar_sync_enabled as boolean,
+      });
+    }
+  }
 
   const { error } = await supabase.from("client_project_tasks").delete().eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };

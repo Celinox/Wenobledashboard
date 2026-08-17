@@ -9,12 +9,26 @@ const QONTO_API_BASE = "https://thirdparty.qonto.com/v2";
 // par Qonto), soit `<login>:<clé secrète>` (clé API classique, sans le mot
 // "Bearer" ni encodage Base64 — Qonto documente ce format littéral). Les
 // deux méthodes tapent les mêmes endpoints /v2, donc un seul client suffit.
+const QONTO_TIMEOUT_MS = 15_000;
+
 async function qontoFetch<T>(path: string, authHeader: string): Promise<T> {
-  const res = await fetch(`${QONTO_API_BASE}${path}`, {
-    headers: { Authorization: authHeader, "Content-Type": "application/json" },
-  });
-  if (!res.ok) throw new Error(`Appel Qonto échoué (${res.status}) sur ${path}.`);
-  return res.json() as Promise<T>;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), QONTO_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${QONTO_API_BASE}${path}`, {
+      headers: { Authorization: authHeader, "Content-Type": "application/json" },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`Appel Qonto échoué (${res.status}) sur ${path}.`);
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(`Appel Qonto expiré (> ${QONTO_TIMEOUT_MS / 1000}s) sur ${path}.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /** Identifiant de l'organisation Qonto — utilisé pour faire correspondre un webhook entrant à la bonne connexion workspace, sans dépendre du nom du compte. */

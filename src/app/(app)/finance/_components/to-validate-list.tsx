@@ -42,7 +42,7 @@ function ToValidateRow({
     fd.set("chargeType", chargeType);
     startTransition(async () => {
       const result = await validateTransactionClassification(fd);
-      if (result?.error) {
+      if ("error" in result) {
         toast.error(result.error);
         return;
       }

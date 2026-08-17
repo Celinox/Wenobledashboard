@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { Clock, Phone } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -47,7 +48,7 @@ function formatAmount(amount: number | null, currency: string | null | undefined
   }).format(amount);
 }
 
-export function DealCard({
+export const DealCard = memo(function DealCard({
   deal,
   onClick,
   nextTask,
@@ -144,4 +145,4 @@ export function DealCard({
       </div>
     </div>
   );
-}
+});

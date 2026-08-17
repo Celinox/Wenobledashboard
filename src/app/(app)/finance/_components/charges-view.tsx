@@ -29,6 +29,10 @@ function AddExpenseForm({ categories }: { categories: FinanceCategory[] }) {
 
   return (
     <form action={submit} className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 sm:grid-cols-4">
+      <p className="col-span-2 text-xs text-muted-foreground sm:col-span-4">
+        Une échéance attendue n&apos;est pas une transaction réelle — elle sera automatiquement rapprochée (et disparaîtra d&apos;ici comme "en attente") dès qu&apos;un
+        mouvement bancaire correspondant sera synchronisé.
+      </p>
       <div className="space-y-1">
         <label className="text-xs text-muted-foreground">Fournisseur</label>
         <Input name="supplierName" required />
@@ -81,13 +85,13 @@ export function ChargesView({ expenses, categories }: { expenses: FinanceExpense
     <div className="space-y-3">
       <div className="flex justify-end">
         <Button variant="outline" size="sm" onClick={() => setShowAdd((v) => !v)}>
-          {showAdd ? "Fermer" : "Ajouter une charge"}
+          {showAdd ? "Fermer" : "Ajouter une échéance attendue"}
         </Button>
       </div>
       {showAdd && <AddExpenseForm categories={categories} />}
 
       {expenses.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Aucune charge enregistrée.</p>
+        <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Aucune échéance attendue enregistrée.</p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full text-sm">
@@ -95,9 +99,9 @@ export function ChargesView({ expenses, categories }: { expenses: FinanceExpense
               <tr className="border-b border-border text-left text-xs text-muted-foreground">
                 <th className="px-3 py-2 font-medium">Fournisseur</th>
                 <th className="px-3 py-2 font-medium">Catégorie</th>
-                <th className="px-3 py-2 font-medium text-right">Montant TTC</th>
+                <th className="px-3 py-2 font-medium text-right">Montant TTC attendu</th>
                 <th className="px-3 py-2 font-medium">Périodicité</th>
-                <th className="px-3 py-2 font-medium">Date facture</th>
+                <th className="px-3 py-2 font-medium">Échéance</th>
                 <th className="px-3 py-2 font-medium">Statut</th>
               </tr>
             </thead>
@@ -110,8 +114,14 @@ export function ChargesView({ expenses, categories }: { expenses: FinanceExpense
                   <td className="px-3 py-2 text-muted-foreground">
                     {e.recurrence_type === "none" ? "Ponctuelle" : e.recurrence_type === "monthly" ? "Mensuelle" : e.recurrence_type === "quarterly" ? "Trimestrielle" : "Annuelle"}
                   </td>
-                  <td className="px-3 py-2 text-muted-foreground">{e.invoice_date ? new Date(e.invoice_date).toLocaleDateString("fr-FR") : "—"}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{EXPENSE_STATUS_LABELS[e.status]}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{e.due_date ? new Date(e.due_date).toLocaleDateString("fr-FR") : e.invoice_date ? new Date(e.invoice_date).toLocaleDateString("fr-FR") : "—"}</td>
+                  <td className="px-3 py-2">
+                    {e.reconciled_at ? (
+                      <span className="rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-xs text-success">Réconciliée (transaction réelle trouvée)</span>
+                    ) : (
+                      <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">{EXPENSE_STATUS_LABELS[e.status]}</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

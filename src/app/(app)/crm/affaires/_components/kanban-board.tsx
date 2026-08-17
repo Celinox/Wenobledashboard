@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
@@ -12,6 +13,7 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Archive, ArchiveRestore, Search, Trash2 } from "lucide-react";
@@ -95,6 +97,16 @@ export function KanbanBoard({
   );
   const [activeDeal, setActiveDeal] = useState<DealWithRelations | null>(null);
   const [search, setSearch] = useState("");
+  // Le filtre effectif est débounced : sans ça, chaque frappe reconstruit
+  // immédiatement le tableau de cartes de toutes les colonnes visibles et
+  // re-rend tout le Kanban (lag perceptible dès une centaine d'affaires,
+  // faille de performance corrigée, cf. audit). Le champ affiché reste
+  // réactif (state `search` non débounced) — seul le filtrage l'est.
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timeout = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(timeout);
+  }, [search]);
   const [ownerFilter, setOwnerFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const router = useRouter();
@@ -174,8 +186,12 @@ export function KanbanBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openDealId]);
 
+  // KeyboardSensor : sans lui, ce Kanban n'était déplaçable qu'à la souris
+  // (faille d'accessibilité corrigée, cf. audit) — Tab pour focus une carte,
+  // Espace pour la saisir, flèches pour la déplacer, Espace pour la déposer.
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
   function findContainer(dealId: string) {
@@ -294,10 +310,10 @@ export function KanbanBoard({
   function matchesFilters(deal: DealWithRelations) {
     if (!matchesOwnerFilter(deal.owner?.id, ownerFilter, currentProfileId)) return false;
     if (statusFilter !== "all" && deal.status !== statusFilter) return false;
-    if (search.trim()) {
+    if (debouncedSearch.trim()) {
       const haystack =
         `${deal.name} ${deal.prospect?.first_name ?? ""} ${deal.prospect?.last_name ?? ""} ${deal.prospect?.company ?? ""}`.toLowerCase();
-      if (!haystack.includes(search.trim().toLowerCase())) return false;
+      if (!haystack.includes(debouncedSearch.trim().toLowerCase())) return false;
     }
     return true;
   }
@@ -305,8 +321,19 @@ export function KanbanBoard({
   const visibleDeals = useMemo(
     () => Object.values(columns).flat().filter(matchesFilters),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [columns, ownerFilter, statusFilter, search, currentProfileId]
+    [columns, ownerFilter, statusFilter, debouncedSearch, currentProfileId]
   );
+  // Référence de tableau stable par colonne tant que les filtres/colonnes
+  // n'ont pas réellement changé — condition nécessaire pour que le memo()
+  // de KanbanColumn/SortableDealCard serve à quelque chose (sans ça, un
+  // `.filter()` inline dans le JSX recrée un nouveau tableau à chaque render,
+  // même sans changement réel, cf. audit).
+  const filteredColumns = useMemo(() => {
+    const result: Record<string, DealWithRelations[]> = {};
+    for (const stage of stages) result[stage.id] = (columns[stage.id] ?? []).filter(matchesFilters);
+    return result;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columns, stages, ownerFilter, statusFilter, debouncedSearch, currentProfileId]);
   const visibleTotal = visibleDeals.reduce((sum, d) => sum + (d.amount ?? 0), 0);
   const activeFilterBadges: { key: string; label: string; onRemove: () => void }[] = [];
   if (search.trim()) {
@@ -410,7 +437,7 @@ export function KanbanBoard({
               key={stage.id}
               stageId={stage.id}
               stageName={stage.name}
-              deals={(columns[stage.id] ?? []).filter(matchesFilters)}
+              deals={filteredColumns[stage.id] ?? []}
               stageOptions={stageOptions}
               profiles={profiles}
               currentProfileId={currentProfileId}

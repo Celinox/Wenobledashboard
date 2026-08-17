@@ -1,16 +1,9 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { assertPeriodEditable } from "./periods";
+import { revalidateFinanceLight as revalidateFinance } from "./finance-engine";
 import type { ChargeType } from "./types";
-
-function revalidateFinance() {
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
-  revalidatePath("/finance/charges");
-  revalidatePath("/finance/parametres");
-}
 
 function normalizeMatchValue(value: string): string {
   return value.trim().toLowerCase();
@@ -97,7 +90,7 @@ async function applyClassification(
  * Valide la classification d'une transaction (depuis la liste "À valider"
  * ou directement depuis Transactions).
  */
-export async function validateTransactionClassification(formData: FormData) {
+export async function validateTransactionClassification(formData: FormData): Promise<{ error: string } | { success: true }> {
   const id = String(formData.get("id") ?? "");
   const categoryId = String(formData.get("categoryId") ?? "") || null;
   const chargeType = String(formData.get("chargeType") ?? "to_determine") as ChargeType;
@@ -149,6 +142,14 @@ export async function ignoreTransactionSuggestion(formData: FormData) {
   if (!id) return { error: "Transaction invalide." };
 
   const { supabase, workspace } = await requireActiveWorkspace();
+  const { data: tx } = await supabase.from("finance_transactions").select("occurred_at").eq("id", id).eq("workspace_id", workspace.id).maybeSingle();
+  if (!tx) return { error: "Transaction introuvable." };
+  try {
+    await assertPeriodEditable(supabase, workspace.id, tx.occurred_at as string);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Mois clôturé." };
+  }
+
   const { error } = await supabase
     .from("finance_transactions")
     .update({ suggested_category_id: null, suggested_charge_type: null, suggested_confidence: null })

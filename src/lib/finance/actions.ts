@@ -1,16 +1,9 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { assertPeriodEditable } from "./periods";
+import { revalidateAllFinancePaths as revalidateFinance } from "./finance-engine";
 import type { AttachmentStatus, EbitdaTreatment, FinanceCategoryType, RecurrenceType } from "./types";
-
-function revalidateFinance() {
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
-  revalidatePath("/finance/charges");
-  revalidatePath("/finance/parametres");
-}
 
 export async function createFinanceCategory(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
@@ -75,6 +68,14 @@ export async function setTransactionAttachmentStatus(formData: FormData) {
   if (!id || !ALLOWED_ATTACHMENT_STATUSES.includes(status)) return { error: "Requête invalide." };
 
   const { supabase, workspace } = await requireActiveWorkspace();
+  const { data: tx } = await supabase.from("finance_transactions").select("occurred_at").eq("id", id).eq("workspace_id", workspace.id).maybeSingle();
+  if (!tx) return { error: "Transaction introuvable." };
+  try {
+    await assertPeriodEditable(supabase, workspace.id, tx.occurred_at as string);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Mois clôturé." };
+  }
+
   const { error } = await supabase.from("finance_transactions").update({ attachment_status: status }).eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
@@ -119,6 +120,25 @@ export async function createManualTransaction(formData: FormData) {
     return { error: err instanceof Error ? err.message : "Mois clôturé." };
   }
 
+  // Anti-double-submit : un double-clic réseau sur "Ajouter" ne doit pas créer
+  // deux transactions manuelles identiques (impact direct sur les chiffres).
+  const tenSecondsAgo = new Date(Date.now() - 10_000).toISOString();
+  const { data: recentDuplicate } = await supabase
+    .from("finance_transactions")
+    .select("id")
+    .eq("workspace_id", workspace.id)
+    .eq("source", "manual")
+    .eq("direction", direction)
+    .eq("amount", amount)
+    .eq("occurred_at", occurredAt)
+    .eq("label", label)
+    .gte("created_at", tenSecondsAgo)
+    .maybeSingle();
+  if (recentDuplicate) {
+    revalidateFinance();
+    return { success: true };
+  }
+
   const { error } = await supabase.from("finance_transactions").insert({
     workspace_id: workspace.id,
     source: "manual",
@@ -147,6 +167,32 @@ export async function createExpense(formData: FormData) {
   if (!ALLOWED_RECURRENCE.includes(recurrenceType)) return { error: "Périodicité invalide." };
 
   const { supabase, workspace, user } = await requireActiveWorkspace();
+
+  if (invoiceDate) {
+    try {
+      await assertPeriodEditable(supabase, workspace.id, invoiceDate);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Mois clôturé." };
+    }
+  }
+
+  // Anti-double-submit : cf. createManualTransaction.
+  const tenSecondsAgo = new Date(Date.now() - 10_000).toISOString();
+  const { data: recentDuplicate } = await supabase
+    .from("finance_expenses")
+    .select("id")
+    .eq("workspace_id", workspace.id)
+    .eq("supplier_name", supplierName)
+    .eq("amount_excluding_tax", amountExcludingTax)
+    .eq("vat_amount", vatAmount)
+    .eq("invoice_date", invoiceDate)
+    .gte("created_at", tenSecondsAgo)
+    .maybeSingle();
+  if (recentDuplicate) {
+    revalidateFinance();
+    return { success: true };
+  }
+
   const { error } = await supabase.from("finance_expenses").insert({
     workspace_id: workspace.id,
     supplier_name: supplierName,

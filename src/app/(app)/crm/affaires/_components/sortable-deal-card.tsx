@@ -1,11 +1,12 @@
 "use client";
 
+import { memo } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { DealWithRelations } from "@/lib/crm/queries";
 import { DealCard, type NextTaskInfo } from "./deal-card";
 
-export function SortableDealCard({
+export const SortableDealCard = memo(function SortableDealCard({
   deal,
   onClick,
   nextTask,
@@ -44,4 +45,4 @@ export function SortableDealCard({
       />
     </div>
   );
-}
+});

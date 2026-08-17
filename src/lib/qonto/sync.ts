@@ -10,7 +10,8 @@ import { refreshQontoAccessToken } from "./oauth";
 import { fetchQontoAccounts, fetchQontoTransactions } from "./client";
 import { buildQontoAuthHeader, normalizeQontoCredential } from "./credentials";
 import { applySuggestionToNewTransaction } from "@/lib/finance/classification";
-import { refreshPeriodSyncQuality } from "@/lib/finance/periods";
+import { refreshPeriodSyncQuality, assertPeriodEditable } from "@/lib/finance/periods";
+import { reconcileExpenseWithTransaction } from "@/lib/finance/reconciliation";
 
 /**
  * Renvoie l'en-tête Authorization à utiliser pour cette connexion — rafraîchi
@@ -97,13 +98,27 @@ export async function syncQontoForConnection(
       for (const tx of transactions) {
         const { data: existing } = await supabase
           .from("finance_transactions")
-          .select("id")
+          .select("id, occurred_at")
           .eq("workspace_id", workspaceId)
           .eq("source", "qonto")
           .eq("external_transaction_id", tx.id)
           .maybeSingle();
         if (existing) known += 1;
         else created += 1;
+
+        // Un mois validé est figé — une resynchro ne doit jamais écraser
+        // silencieusement amount/direction/date d'une transaction déjà
+        // clôturée (cf. finance_period_snapshots). On saute l'upsert pour
+        // cette transaction, avec un avertissement, plutôt que de casser
+        // tout le lot de synchronisation.
+        if (existing) {
+          try {
+            await assertPeriodEditable(supabase, workspaceId, existing.occurred_at as string);
+          } catch {
+            console.warn(`[qonto/sync] Transaction ${tx.id} appartient à un mois clôturé — resynchro ignorée pour cette transaction.`);
+            continue;
+          }
+        }
 
         const { data: bankAccount } = await supabase.from("finance_bank_accounts").select("id").eq("workspace_id", workspaceId).eq("external_account_id", account.id).maybeSingle();
         // La classification (category_id/charge_type/needs_review) n'est
@@ -140,6 +155,19 @@ export async function syncQontoForConnection(
         // humain ou une suggestion déjà rejetée.
         if (upserted && upserted.classification_source === "none") {
           await applySuggestionToNewTransaction(supabase, workspaceId, upserted.id as string, tx.label);
+        }
+
+        // Rapprochement Prévu → Réel : seulement pour les nouvelles
+        // transactions débitrices (une échéance attendue est toujours une
+        // charge, jamais un encaissement) — jamais recompté ensuite dans le
+        // prévisionnel 13 semaines une fois réconcilié.
+        if (upserted && !existing && tx.side !== "credit") {
+          await reconcileExpenseWithTransaction(supabase, workspaceId, {
+            id: upserted.id as string,
+            counterpartyName: tx.label ?? "",
+            amount: Number(tx.amount),
+            occurredAtIso: tx.settled_at ?? tx.emitted_at,
+          });
         }
       }
     }

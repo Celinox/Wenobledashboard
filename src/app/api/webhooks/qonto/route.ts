@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { syncQontoForConnection } from "@/lib/qonto/sync";
+import { revalidateAllFinancePaths } from "@/lib/finance/finance-engine";
 
 export const runtime = "nodejs";
 
@@ -79,5 +80,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ received: true, matched: true, syncError: result.error }, { status: 200 });
   }
 
+  revalidateAllFinancePaths();
   return NextResponse.json({ received: true, matched: true });
 }

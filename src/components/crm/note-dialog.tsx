@@ -10,6 +10,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import type { Note } from "@/lib/crm/types";
 import { updateNote, deleteNote } from "@/lib/crm/server-actions/notes";
@@ -49,6 +59,8 @@ export function NoteDialog({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   useEffect(() => {
     setEditing(false);
@@ -58,11 +70,21 @@ export function NoteDialog({
   if (!note) return null;
 
   function handleOpenChange(next: boolean) {
-    if (!next && dirty && !window.confirm("Fermer sans enregistrer les modifications ?")) {
+    // window.confirm() natif remplacé par AlertDialog — seule confirmation
+    // du projet hors design system (incohérence corrigée, cf. audit).
+    if (!next && dirty) {
+      setDiscardConfirmOpen(true);
       return;
     }
     if (!next) setEditing(false);
     onOpenChange(next);
+  }
+
+  function confirmDiscard() {
+    setDiscardConfirmOpen(false);
+    setEditing(false);
+    setDirty(false);
+    onOpenChange(false);
   }
 
   function startEditing() {
@@ -99,8 +121,8 @@ export function NoteDialog({
     onChanged?.();
   }
 
-  async function handleDelete() {
-    if (!window.confirm("Supprimer définitivement cette note ?")) return;
+  async function confirmDelete() {
+    setDeleteConfirmOpen(false);
     const fd = new FormData();
     fd.set("id", note!.id);
     await deleteNote(fd);
@@ -143,7 +165,7 @@ export function NoteDialog({
         </div>
 
         <DialogFooter className="justify-between">
-          <Button variant="ghost" className="text-destructive" onClick={handleDelete}>
+          <Button variant="ghost" className="text-destructive" onClick={() => setDeleteConfirmOpen(true)}>
             Supprimer
           </Button>
           <div className="flex gap-2">
@@ -162,6 +184,32 @@ export function NoteDialog({
           </div>
         </DialogFooter>
       </DialogContent>
+
+      <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer cette note ?</AlertDialogTitle>
+            <AlertDialogDescription>Cette action est définitive et ne peut pas être annulée.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDelete}>Supprimer</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Fermer sans enregistrer ?</AlertDialogTitle>
+            <AlertDialogDescription>Les modifications non enregistrées seront perdues.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDiscard}>Fermer sans enregistrer</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

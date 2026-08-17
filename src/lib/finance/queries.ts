@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FinanceCategory, FinanceClassificationRule, FinanceExpense, FinanceTransaction } from "./types";
+import { getPeriodTotals, type PeriodTotals } from "./finance-engine";
 
 function unwrapRef<T>(value: T | T[] | null | undefined): T | null {
   if (Array.isArray(value)) return value[0] ?? null;
@@ -25,7 +26,16 @@ export type FinanceTransactionsPage = { transactions: FinanceTransaction[]; tota
 export async function getFinanceTransactions(
   supabase: SupabaseClient,
   workspaceId: string,
-  filters?: { onlyMissingAttachments?: boolean; onlyUnverified?: boolean; categoryId?: string; limit?: number; page?: number; pageSize?: number }
+  filters?: {
+    onlyMissingAttachments?: boolean;
+    onlyUnverified?: boolean;
+    categoryId?: string;
+    direction?: "credit" | "debit";
+    chargeType?: string;
+    limit?: number;
+    page?: number;
+    pageSize?: number;
+  }
 ): Promise<FinanceTransactionsPage> {
   let query = supabase
     .from("finance_transactions")
@@ -36,6 +46,8 @@ export async function getFinanceTransactions(
   if (filters?.onlyMissingAttachments) query = query.eq("attachment_status", "missing");
   if (filters?.onlyUnverified) query = query.eq("is_verified", false);
   if (filters?.categoryId) query = query.eq("category_id", filters.categoryId);
+  if (filters?.direction) query = query.eq("direction", filters.direction);
+  if (filters?.chargeType) query = query.eq("charge_type", filters.chargeType);
 
   if (filters?.page && filters?.pageSize) {
     const from = (filters.page - 1) * filters.pageSize;
@@ -82,32 +94,7 @@ export async function getFinanceExpenses(supabase: SupabaseClient, workspaceId: 
   return (data ?? []).map((e) => ({ ...e, category: unwrapRef(e.category) })) as FinanceExpense[];
 }
 
-export type PeriodTotals = { cashIn: number; cashOut: number; ebitdaIncluded: number; toReviewCount: number };
-
-async function computePeriodTotals(supabase: SupabaseClient, workspaceId: string, fromIso: string, toIso: string): Promise<PeriodTotals> {
-  const { data: tx } = await supabase
-    .from("finance_transactions")
-    .select("direction, amount, category:finance_categories(ebitda_treatment)")
-    .eq("workspace_id", workspaceId)
-    .gte("occurred_at", fromIso)
-    .lt("occurred_at", toIso);
-
-  let cashIn = 0;
-  let cashOut = 0;
-  let ebitdaIncluded = 0;
-  let toReviewCount = 0;
-
-  for (const t of tx ?? []) {
-    const treatment = unwrapRef(t.category as unknown as { ebitda_treatment: string } | { ebitda_treatment: string }[])?.ebitda_treatment;
-    if (t.direction === "credit") cashIn += Number(t.amount);
-    else cashOut += Number(t.amount);
-
-    if (treatment === "included") ebitdaIncluded += t.direction === "credit" ? Number(t.amount) : -Number(t.amount);
-    else if (treatment !== "excluded") toReviewCount += 1;
-  }
-
-  return { cashIn, cashOut, ebitdaIncluded, toReviewCount };
-}
+export type { PeriodTotals };
 
 export type FinanceOverview = {
   current: PeriodTotals;
@@ -133,28 +120,17 @@ export type FinanceOverview = {
  * (Phase 2) — mieux vaut les marquer "non disponible" côté UI que produire un
  * chiffre non fiable.
  */
-/** Formate une date LOCALE en "YYYY-MM-DD" sans jamais passer par toISOString() (qui convertit en UTC et décale la date d'un jour pour tout fuseau horaire positif). */
-function toLocalIsoDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export async function getFinanceOverview(supabase: SupabaseClient, workspaceId: string): Promise<FinanceOverview> {
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const monthStartIso = toLocalIsoDate(monthStart);
-  const prevMonthStartIso = toLocalIsoDate(prevMonthStart);
-  // Borne exclusive = demain, pour que les transactions d'AUJOURD'HUI soient
-  // comptées (un simple ".lt(occurred_at, aujourd'hui)" les exclurait).
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const tomorrowIso = toLocalIsoDate(tomorrow);
   // Comparaison seulement si le mois précédent est complet — jamais une
   // variation calculée contre une période partielle.
   const canCompare = now.getDate() > 1;
 
   const [current, previous, { count: needsReviewCount }, { data: accounts }, { data: integration }] = await Promise.all([
-    computePeriodTotals(supabase, workspaceId, monthStartIso, tomorrowIso),
-    canCompare ? computePeriodTotals(supabase, workspaceId, prevMonthStartIso, monthStartIso) : Promise.resolve(null),
+    getPeriodTotals(supabase, workspaceId, monthStart),
+    canCompare ? getPeriodTotals(supabase, workspaceId, prevMonthStart) : Promise.resolve(null),
     supabase.from("finance_transactions").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("needs_review", true),
     supabase.from("finance_bank_accounts").select("current_balance").eq("workspace_id", workspaceId).eq("is_active", true),
     supabase

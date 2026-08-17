@@ -102,11 +102,14 @@ export async function markCrmDealLost(params: MarkCrmLostParams) {
 
   const { data: deal, error: dealError } = await supabase
     .from("deals")
-    .select("id, stage_id, status")
+    .select("id, stage_id, status, crm_status")
     .eq("id", dealId)
     .eq("workspace_id", workspace.id)
     .single();
   if (dealError || !deal) return { error: "Affaire introuvable." };
+  // Idempotent : un double-clic ou un double-submit sur "Marquer perdu" ne
+  // doit pas insérer deux fois la même activité/transition dans l'historique.
+  if (deal.crm_status === "lost") return { success: true };
 
   const now = new Date().toISOString();
   const { error } = await supabase

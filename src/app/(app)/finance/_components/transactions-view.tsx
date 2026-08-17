@@ -58,7 +58,7 @@ function TransactionRow({ tx, categories }: { tx: FinanceTransaction; categories
     fd.set("chargeType", chargeType);
     startTransition(async () => {
       const result = await validateTransactionClassification(fd);
-      if (result?.error) toast.error(result.error);
+      if ("error" in result) toast.error(result.error);
       else router.refresh();
     });
   }
@@ -194,18 +194,42 @@ function AddManualTransactionForm() {
   );
 }
 
-function buildPageHref(page: number, filter?: string, category?: string) {
-  const params = new URLSearchParams();
+function buildPageHref(basePath: string, page: number, filter?: string, category?: string, direction?: string, chargeType?: string, extraParams?: Record<string, string>) {
+  const params = new URLSearchParams(extraParams);
   if (filter) params.set("filter", filter);
   if (category) params.set("category", category);
+  if (direction) params.set("direction", direction);
+  if (chargeType) params.set("chargeType", chargeType);
   params.set("page", String(page));
-  return `/finance/transactions?${params.toString()}`;
+  return `${basePath}?${params.toString()}`;
 }
 
 // Pagination serveur — jamais un simple découpage côté client d'une liste
-// déjà entièrement chargée. Les filtres actifs (`filter`, `category`) sont
-// toujours reportés dans le lien de page, jamais perdus en changeant de page.
-function TransactionsPagination({ page, pageSize, totalCount, filter, category }: { page: number; pageSize: number; totalCount: number; filter?: string; category?: string }) {
+// déjà entièrement chargée. Les filtres actifs sont toujours reportés dans
+// le lien de page, jamais perdus en changeant de page. `basePath` permet de
+// réutiliser ce composant depuis un autre chemin (ex. l'onglet Transactions
+// de la page Charges) sans dupliquer la pagination.
+function TransactionsPagination({
+  basePath,
+  page,
+  pageSize,
+  totalCount,
+  filter,
+  category,
+  direction,
+  chargeType,
+  extraParams,
+}: {
+  basePath: string;
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  filter?: string;
+  category?: string;
+  direction?: string;
+  chargeType?: string;
+  extraParams?: Record<string, string>;
+}) {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const from = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, totalCount);
@@ -217,7 +241,7 @@ function TransactionsPagination({ page, pageSize, totalCount, filter, category }
       </p>
       <div className="flex items-center gap-1">
         {page > 1 ? (
-          <Link href={buildPageHref(page - 1, filter, category)} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-surface-subtle">
+          <Link href={buildPageHref(basePath, page - 1, filter, category, direction, chargeType, extraParams)} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-surface-subtle">
             <ChevronLeft className="size-3.5" /> Précédent
           </Link>
         ) : (
@@ -229,7 +253,7 @@ function TransactionsPagination({ page, pageSize, totalCount, filter, category }
           Page {page} / {totalPages}
         </span>
         {page < totalPages ? (
-          <Link href={buildPageHref(page + 1, filter, category)} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-surface-subtle">
+          <Link href={buildPageHref(basePath, page + 1, filter, category, direction, chargeType, extraParams)} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-surface-subtle">
             Suivant <ChevronRight className="size-3.5" />
           </Link>
         ) : (
@@ -250,6 +274,11 @@ export function TransactionsView({
   pageSize,
   filter,
   category,
+  direction,
+  chargeType,
+  basePath = "/finance/transactions",
+  showAddForm = true,
+  extraParams,
 }: {
   transactions: FinanceTransaction[];
   categories: FinanceCategory[];
@@ -258,16 +287,23 @@ export function TransactionsView({
   pageSize: number;
   filter?: string;
   category?: string;
+  direction?: string;
+  chargeType?: string;
+  basePath?: string;
+  showAddForm?: boolean;
+  extraParams?: Record<string, string>;
 }) {
   const [showAdd, setShowAdd] = useState(false);
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
-        <Button variant="outline" size="sm" onClick={() => setShowAdd((v) => !v)}>
-          {showAdd ? "Fermer" : "Ajouter une transaction manuelle"}
-        </Button>
-      </div>
+      {showAddForm && (
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" onClick={() => setShowAdd((v) => !v)}>
+            {showAdd ? "Fermer" : "Ajouter une transaction manuelle"}
+          </Button>
+        </div>
+      )}
       {showAdd && <AddManualTransactionForm />}
 
       {transactions.length === 0 ? (
@@ -298,7 +334,19 @@ export function TransactionsView({
         </div>
       )}
 
-      {totalCount > 0 && <TransactionsPagination page={page} pageSize={pageSize} totalCount={totalCount} filter={filter} category={category} />}
+      {totalCount > 0 && (
+        <TransactionsPagination
+          basePath={basePath}
+          page={page}
+          pageSize={pageSize}
+          totalCount={totalCount}
+          filter={filter}
+          category={category}
+          direction={direction}
+          chargeType={chargeType}
+          extraParams={extraParams}
+        />
+      )}
     </div>
   );
 }

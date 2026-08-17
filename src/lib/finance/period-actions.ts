@@ -1,15 +1,8 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireFinanceAdmin } from "./permissions";
 import { getMonthSummary, toLocalIsoDate } from "./monthly-analytics";
-
-function revalidateFinance() {
-  revalidatePath("/finance");
-  revalidatePath("/finance/transactions");
-  revalidatePath("/finance/historique");
-  revalidatePath("/finance/analyse-mensuelle");
-}
+import { revalidateAllFinancePaths as revalidateFinance } from "./finance-engine";
 
 function parseMonthParam(month: string): Date | null {
   if (!/^\d{4}-\d{2}$/.test(month)) return null;

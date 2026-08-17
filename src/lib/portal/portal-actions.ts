@@ -45,7 +45,7 @@ export async function acceptPortalInvite(formData: FormData) {
   });
   if (portalUserError) return { error: portalUserError.message };
 
-  await supabase
+  const { error: membershipError } = await supabase
     .from("client_project_portal_members")
     .update({
       portal_user_id: signUpResult.user.id,
@@ -54,6 +54,12 @@ export async function acceptPortalInvite(formData: FormData) {
       invite_token: null,
     })
     .eq("id", membership.id);
+  if (membershipError) {
+    return {
+      error:
+        "Ton compte a été créé mais l'invitation n'a pas pu être finalisée. Contacte ton interlocuteur Wenoble.",
+    };
+  }
 
   redirect("/portal");
 }
@@ -135,10 +141,12 @@ export async function respondToApproval(formData: FormData) {
   });
   if (responseError) return { error: responseError.message };
 
-  await supabase
+  const { error: statusError } = await supabase
     .from("client_project_approvals")
     .update({ status: decision === "approved" ? "approved" : "changes_requested" })
-    .eq("id", approvalId);
+    .eq("id", approvalId)
+    .eq("project_id", projectId);
+  if (statusError) return { error: statusError.message };
 
   revalidatePath(`/portal/projects/${projectId}`);
   return { success: true };

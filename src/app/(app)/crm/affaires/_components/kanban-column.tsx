@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -12,7 +13,7 @@ import { CreateDealDialog } from "./create-deal-dialog";
 
 type StageOption = { id: string; name: string };
 
-export function KanbanColumn({
+export const KanbanColumn = memo(function KanbanColumn({
   stageId,
   stageName,
   deals,
@@ -84,4 +85,4 @@ export function KanbanColumn({
       </div>
     </div>
   );
-}
+});

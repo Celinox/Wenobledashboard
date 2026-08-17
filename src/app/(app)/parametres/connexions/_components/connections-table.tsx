@@ -118,6 +118,14 @@ export function ConnectionsTable({ integrations }: { integrations: WorkspaceInte
                 key={i.id}
                 className="cursor-pointer border-b border-border last:border-0 hover:bg-surface-subtle"
                 onClick={() => setSelected(i)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelected(i);
+                  }
+                }}
               >
                 <td className="px-3 py-2 font-medium">
                   {i.provider?.name ?? i.name}
