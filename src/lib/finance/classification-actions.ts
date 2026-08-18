@@ -3,6 +3,7 @@
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { assertPeriodEditable } from "./periods";
 import { revalidateFinanceLight as revalidateFinance } from "./finance-engine";
+import { logAudit } from "@/lib/audit/service";
 import type { ChargeType } from "./types";
 
 function normalizeMatchValue(value: string): string {
@@ -30,7 +31,7 @@ async function applyClassification(
 ): Promise<{ error: string } | { success: true }> {
   const { data: transaction } = await supabase
     .from("finance_transactions")
-    .select("id, category_id, charge_type, counterparty_name, occurred_at")
+    .select("id, category_id, charge_type, counterparty_name, occurred_at, label, amount, category:finance_categories!finance_transactions_category_id_fkey(name)")
     .eq("id", transactionId)
     .eq("workspace_id", workspaceId)
     .maybeSingle();
@@ -55,6 +56,32 @@ async function applyClassification(
     .eq("id", transactionId)
     .eq("workspace_id", workspaceId);
   if (error) return { error: error.message };
+
+  // Mutation métier déjà confirmée réussie ci-dessus (error vérifié) — jamais
+  // l'inverse (§40 du brief Audit Log). Nom de catégorie "nouvelle" résolu
+  // séparément si elle a changé : le `category` joint dans le select
+  // ci-dessus reflète l'ancienne valeur (avant l'update).
+  let newCategoryName: string | null = null;
+  if (categoryId && categoryId !== transaction.category_id) {
+    const { data: newCategory } = await supabase.from("finance_categories").select("name").eq("id", categoryId).maybeSingle();
+    newCategoryName = newCategory?.name ?? null;
+  }
+  const oldCategoryRef = transaction.category as { name?: string } | { name?: string }[] | null;
+  const oldCategoryName = Array.isArray(oldCategoryRef) ? (oldCategoryRef[0]?.name ?? null) : (oldCategoryRef?.name ?? null);
+  await logAudit(supabase, {
+    workspaceId,
+    actor: { type: "user", userId },
+    action: "finance.transaction.classification_changed",
+    module: "finance",
+    entityType: "finance_transaction",
+    entityId: transactionId,
+    entityLabel: `${transaction.label ?? "Transaction"} — ${transaction.amount ?? ""} €`.trim(),
+    changes: [
+      { field: "category", oldValue: oldCategoryName, newValue: categoryId === transaction.category_id ? oldCategoryName : newCategoryName },
+      { field: "charge_type", oldValue: transaction.charge_type, newValue: chargeType },
+    ],
+    source: "web",
+  });
 
   await supabase.from("finance_classification_history").insert({
     transaction_id: transactionId,

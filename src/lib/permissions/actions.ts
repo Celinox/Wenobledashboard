@@ -6,6 +6,7 @@ import { requireActiveWorkspace } from "@/lib/workspace/session";
 import type { WorkspaceMemberRole } from "@/lib/workspace/types";
 import { requirePermission } from "./service";
 import { getWorkspaceMemberByUserId, getWorkspaceRoles } from "./queries";
+import { logAudit as logUniversalAudit } from "@/lib/audit/service";
 
 async function logAudit(
   supabase: SupabaseClient,
@@ -113,7 +114,7 @@ export async function changeMemberRole(formData: FormData) {
 
   const { data: member } = await supabase
     .from("workspace_members")
-    .select("id, user_id, role, role_id, workspace_id")
+    .select("id, user_id, role, role_id, workspace_id, profile:profiles!workspace_members_user_id_fkey(full_name, email)")
     .eq("id", memberId)
     .eq("workspace_id", workspace.id)
     .maybeSingle();
@@ -123,6 +124,8 @@ export async function changeMemberRole(formData: FormData) {
   const role = (await getWorkspaceRoles(supabase, workspace.id)).find((r) => r.id === roleId);
   if (!role) return { error: "Rôle introuvable." };
   if (role.role_key === "owner") return { error: "Utilise le transfert de propriété pour attribuer ce rôle." };
+
+  const previousRoleName = (await getWorkspaceRoles(supabase, workspace.id)).find((r) => r.id === member.role_id)?.name ?? member.role;
 
   const { error } = await supabase
     .from("workspace_members")
@@ -136,6 +139,25 @@ export async function changeMemberRole(formData: FormData) {
     resourceId: memberId,
     oldValue: { role_id: member.role_id },
     newValue: { role_id: role.id, role_name: role.name },
+  });
+
+  // Mutation métier déjà confirmée réussie ci-dessus (error vérifié) — jamais
+  // l'inverse (§40). Écrit en plus dans le nouveau journal universel — la
+  // ligne ci-dessus (permission_audit_logs) reste en place pour ne pas casser
+  // Paramètres > Journal d'audit ; consolider les deux est un chantier
+  // ultérieur documenté dans le rapport final, pas fait ici.
+  const memberProfile = member.profile as { full_name?: string | null; email?: string | null } | { full_name?: string | null; email?: string | null }[] | null;
+  const memberProfileRef = Array.isArray(memberProfile) ? memberProfile[0] : memberProfile;
+  await logUniversalAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "admin.user.role_changed",
+    module: "admin",
+    entityType: "workspace_member",
+    entityId: memberId,
+    entityLabel: memberProfileRef?.full_name || memberProfileRef?.email || "Membre",
+    changes: [{ field: "role", oldValue: previousRoleName, newValue: role.name }],
+    source: "web",
   });
 
   revalidateMembers();

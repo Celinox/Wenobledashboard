@@ -35,6 +35,7 @@ import {
   Settings,
   History,
   Mail,
+  FileClock,
   type LucideIcon,
 } from "lucide-react";
 
@@ -181,6 +182,7 @@ export const navModules: NavModule[] = [
       { href: "/admin", label: "Vue d'ensemble", icon: LayoutDashboard },
       { href: "/admin/abonnements", label: "Abonnements", icon: Repeat },
       { href: "/admin/paiements", label: "Paiements", icon: Wallet },
+      { href: "/admin/journal-activite", label: "Journal d'activité", icon: FileClock },
     ],
   },
   {

@@ -528,6 +528,7 @@ export function TaskDetailSheet({
                     projectId={projectId}
                     fields={customFields}
                     values={customValues}
+                    profiles={profiles}
                     onChanged={loadAll}
                   />
                 </TabsContent>

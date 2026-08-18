@@ -17,7 +17,14 @@ import { toast } from "sonner";
 import { EmptyState } from "@/components/crm/empty-state";
 import { ListTodo } from "lucide-react";
 import type { ProfileRow } from "@/lib/crm/queries";
-import type { ClientProjectBlocker, ClientProjectSection, ClientProjectTask, ClientProjectTaskMember } from "@/lib/client-projects/types";
+import type {
+  ClientProjectBlocker,
+  ClientProjectCustomField,
+  ClientProjectSection,
+  ClientProjectTask,
+  ClientProjectTaskCustomValue,
+  ClientProjectTaskMember,
+} from "@/lib/client-projects/types";
 import { OPEN_BLOCKER_STATUSES } from "@/lib/client-projects/types";
 import { reorderSections, reorderTasks } from "@/lib/client-projects/actions";
 import { sectionColor } from "@/lib/client-projects/section-colors";
@@ -28,6 +35,7 @@ import { SortableSectionHeader } from "./sortable-section-header";
 import { TaskListDisplayProvider } from "./task-list-display-context";
 import { TaskListDisplayMenu } from "./task-list-display-menu";
 import { CreateCustomFieldDialog } from "./create-custom-field-dialog";
+import { TaskCustomFieldsListProvider } from "./task-custom-fields-list-context";
 
 const NO_SECTION_KEY = "none";
 
@@ -95,6 +103,8 @@ export function TasksTab({
   tasks,
   blockers,
   taskMembers,
+  customFields,
+  customValues,
   profiles,
   onOpenTask,
   focusSectionId,
@@ -105,6 +115,8 @@ export function TasksTab({
   tasks: ClientProjectTask[];
   blockers: ClientProjectBlocker[];
   taskMembers: ClientProjectTaskMember[];
+  customFields: ClientProjectCustomField[];
+  customValues: ClientProjectTaskCustomValue[];
   profiles: ProfileRow[];
   openTaskId: string | null;
   onOpenTask: (taskId: string) => void;
@@ -252,6 +264,7 @@ export function TasksTab({
   const noSectionTasks = columns[NO_SECTION_KEY] ?? [];
 
   return (
+    <TaskCustomFieldsListProvider customFields={customFields} customValues={customValues} profiles={profiles}>
     <TaskListDisplayProvider>
     <div className="space-y-6">
       <div className="flex justify-end gap-2">
@@ -341,5 +354,6 @@ export function TasksTab({
       )}
     </div>
     </TaskListDisplayProvider>
+    </TaskCustomFieldsListProvider>
   );
 }

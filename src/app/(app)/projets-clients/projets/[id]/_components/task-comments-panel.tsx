@@ -109,7 +109,11 @@ export function TaskCommentsPanel({
     fd.set("id", id);
     fd.set("projectId", projectId);
     startTransition(async () => {
-      await deleteTaskComment(fd);
+      const result = await deleteTaskComment(fd);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
       onChanged();
     });
   }
@@ -174,6 +178,23 @@ export function TaskCommentsPanel({
             const parent = comment.parent_comment_id ? byId.get(comment.parent_comment_id) : null;
             const isAuthor = currentUserId === comment.user_id;
             const isEditing = editingId === comment.id;
+
+            // Le commentaire reste dans la liste (jamais filtré côté requête)
+            // pour que ses réponses gardent leur contexte — seul son rendu
+            // devient un placeholder, sans actions possibles (cf. P9 solidification).
+            if (comment.deleted_at) {
+              return (
+                <li key={comment.id} className="flex items-start gap-2.5 opacity-60">
+                  <Avatar className="size-7 shrink-0">
+                    <AvatarFallback className="bg-muted text-[10px]">·</AvatarFallback>
+                  </Avatar>
+                  <div className="flex-1 rounded-md border border-dashed border-border p-2.5 text-sm italic text-muted-foreground">
+                    Message supprimé
+                  </div>
+                </li>
+              );
+            }
+
             return (
               <li key={comment.id} className="flex items-start gap-2.5">
                 <Avatar className="size-7 shrink-0">
@@ -182,7 +203,7 @@ export function TaskCommentsPanel({
                 <div className="flex-1 rounded-md border border-border p-2.5 text-sm">
                   {parent && (
                     <p className="mb-1 truncate rounded bg-surface-subtle px-2 py-1 text-xs text-muted-foreground">
-                      ↳ {parent.author?.full_name || parent.author?.email || "?"} : {parent.content.slice(0, 60)}
+                      ↳ {parent.deleted_at ? "Message supprimé" : `${parent.author?.full_name || parent.author?.email || "?"} : ${parent.content.slice(0, 60)}`}
                     </p>
                   )}
                   <div className="mb-1 flex items-center justify-between">

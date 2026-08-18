@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { requirePortalProjectAccess } from "./session";
 import { getPortalTaskComments } from "./portal-queries";
+import { logAudit } from "@/lib/audit/service";
 
 export async function acceptPortalInvite(formData: FormData) {
   const token = String(formData.get("token") ?? "");
@@ -102,6 +103,18 @@ export async function postPortalComment(formData: FormData) {
   const { supabase, portalUser, membership } = await requirePortalProjectAccess(projectId);
   if (membership.role === "observer") return { error: "Ton rôle ne permet pas de commenter." };
 
+  // Fail closed : la tâche envoyée par le client doit réellement appartenir
+  // au projet (et workspace) déjà validés par requirePortalProjectAccess —
+  // sinon un taskId d'un autre projet/workspace permettrait un IDOR en écriture.
+  const { data: task } = await supabase
+    .from("client_project_tasks")
+    .select("id")
+    .eq("id", taskId)
+    .eq("project_id", projectId)
+    .eq("workspace_id", membership.workspace_id)
+    .maybeSingle();
+  if (!task) return { error: "Tâche introuvable." };
+
   const { error } = await supabase.from("client_project_task_comments").insert({
     workspace_id: membership.workspace_id,
     project_id: projectId,
@@ -131,6 +144,17 @@ export async function respondToApproval(formData: FormData) {
     return { error: "Ton rôle ne permet pas de répondre à une demande de validation." };
   }
 
+  // Fail closed : même défaut potentiel que postPortalComment — l'approvalId
+  // envoyé par le client doit réellement appartenir au projet/workspace validés.
+  const { data: approval } = await supabase
+    .from("client_project_approvals")
+    .select("id")
+    .eq("id", approvalId)
+    .eq("project_id", projectId)
+    .eq("workspace_id", membership.workspace_id)
+    .maybeSingle();
+  if (!approval) return { error: "Demande de validation introuvable." };
+
   const { error: responseError } = await supabase.from("client_project_approval_responses").insert({
     workspace_id: membership.workspace_id,
     project_id: projectId,
@@ -147,6 +171,18 @@ export async function respondToApproval(formData: FormData) {
     .eq("id", approvalId)
     .eq("project_id", projectId);
   if (statusError) return { error: statusError.message };
+
+  // Actor "client" — jamais confondu avec une action d'un utilisateur Wenoble
+  // dans le journal universel (§11 du brief de solidification).
+  await logAudit(supabase, {
+    workspaceId: membership.workspace_id,
+    actor: { type: "client", portalUserId: portalUser.id },
+    action: decision === "approved" ? "client_project.approval.approved" : "client_project.approval.changes_requested",
+    module: "client_project",
+    entityType: "approval",
+    entityId: approvalId,
+    source: "web",
+  });
 
   revalidatePath(`/portal/projects/${projectId}`);
   return { success: true };

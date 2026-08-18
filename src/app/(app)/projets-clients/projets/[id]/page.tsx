@@ -11,9 +11,11 @@ import {
   getProjectActivity,
   getProjectTaskMembers,
   getProjectCustomFields,
+  getProjectCustomValues,
 } from "@/lib/client-projects/queries";
 import { computeClientProjectProgress } from "@/lib/client-projects/types";
 import { can } from "@/lib/permissions/service";
+import { listWorkspaceTickets } from "@/lib/tickets/queries";
 import {
   getApprovals,
   getPortalConfig,
@@ -30,10 +32,10 @@ export default async function ClientProjectDetailPage({ params }: { params: Prom
   const { id } = await params;
   const { supabase, workspace, user } = await requireActiveWorkspace();
 
-  const project = await getClientProjectById(supabase, workspace.id, id);
+  const project = await getClientProjectById(supabase, workspace.id, id, { userId: user.id, role: workspace.role });
   if (!project) notFound();
 
-  const [sections, tasks, documents, milestones, blockers, activity, taskMembers, customFields, profiles, prospects] = await Promise.all([
+  const [sections, tasks, documents, milestones, blockers, activity, taskMembers, customFields, customValues, tickets, profiles, prospects] = await Promise.all([
     getProjectSections(supabase, id),
     getProjectTasks(supabase, id),
     getProjectDocuments(supabase, id),
@@ -42,6 +44,8 @@ export default async function ClientProjectDetailPage({ params }: { params: Prom
     getProjectActivity(supabase, id),
     getProjectTaskMembers(supabase, id),
     getProjectCustomFields(supabase, id),
+    getProjectCustomValues(supabase, id),
+    listWorkspaceTickets(supabase, workspace.id, { projectId: id }),
     getProfiles(supabase, workspace.id),
     getProspects(supabase, workspace.id),
   ]);
@@ -76,6 +80,8 @@ export default async function ClientProjectDetailPage({ params }: { params: Prom
         activity={activity}
         taskMembers={taskMembers}
         customFields={customFields}
+        customValues={customValues}
+        tickets={tickets}
         profiles={profiles}
         currentUserId={user.id}
         canViewPortalTab={canViewPortalTab.allowed}

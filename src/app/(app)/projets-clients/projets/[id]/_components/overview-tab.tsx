@@ -1,5 +1,7 @@
-import { AlertTriangle, Ban, Flag, FileText, Clock } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, Ban, Flag, FileText, Clock, LifeBuoy } from "lucide-react";
 import type { ClientProjectActivityEntry } from "@/lib/client-projects/queries";
+import type { SupportTicket } from "@/lib/tickets/types";
 import { sectionColor } from "@/lib/client-projects/section-colors";
 import {
   BLOCKER_TYPE_LABELS,
@@ -55,6 +57,7 @@ export function OverviewTab({
   documents,
   blockers,
   activity,
+  tickets,
   onOpenTask,
   onOpenSection,
 }: {
@@ -66,9 +69,13 @@ export function OverviewTab({
   documents: ClientProjectDocument[];
   blockers: ClientProjectBlocker[];
   activity: ClientProjectActivityEntry[];
+  tickets: SupportTicket[];
   onOpenTask: (taskId: string) => void;
   onOpenSection: (sectionId: string) => void;
 }) {
+  const openTickets = tickets.filter((t) => !["termine", "ferme", "en_attente_client"].includes(t.internal_status));
+  const pendingTickets = tickets.filter((t) => t.internal_status === "en_attente_client");
+  const resolvedTickets = tickets.filter((t) => ["termine", "ferme"].includes(t.internal_status));
   const upcomingMilestones = milestones
     .filter((m) => m.status !== "reached" && m.status !== "abandoned")
     .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"));
@@ -226,6 +233,32 @@ export function OverviewTab({
                 </li>
               ))}
             </ul>
+          )}
+        </div>
+
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+            <LifeBuoy className="size-4" />
+            Tickets liés
+          </p>
+          {tickets.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Aucun ticket lié à ce projet.</p>
+          ) : (
+            <div className="space-y-1 text-sm">
+              <p className="text-muted-foreground">
+                {openTickets.length} ouvert{openTickets.length !== 1 ? "s" : ""} · {pendingTickets.length} en attente client · {resolvedTickets.length} résolu{resolvedTickets.length !== 1 ? "s" : ""}
+              </p>
+              <ul className="space-y-1">
+                {tickets.slice(0, 4).map((t) => (
+                  <li key={t.id}>
+                    <Link href={`/support/${t.id}`} className="hover:underline">
+                      #{t.number} — {t.subject}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {tickets.length > 4 && <p className="text-xs text-muted-foreground">+{tickets.length - 4} autre(s)</p>}
+            </div>
           )}
         </div>
 

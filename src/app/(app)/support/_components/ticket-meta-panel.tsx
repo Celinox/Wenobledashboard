@@ -1,6 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { assignTicket, updateTicketPriority, updateTicketStatus } from "@/lib/tickets/actions";
@@ -89,7 +90,15 @@ export function TicketMetaPanel({ ticket, members }: { ticket: SupportTicket; me
         </div>
         <div className="flex justify-between">
           <dt className="text-muted-foreground">Projet</dt>
-          <dd className="text-foreground">{ticket.project_name ?? "—"}</dd>
+          <dd className="text-foreground">
+            {ticket.client_project_id ? (
+              <Link href={`/projets-clients/projets/${ticket.client_project_id}`} className="hover:underline">
+                {ticket.project_name ?? "Ouvrir le projet"}
+              </Link>
+            ) : (
+              (ticket.project_name ?? "—")
+            )}
+          </dd>
         </div>
         <div className="flex justify-between">
           <dt className="text-muted-foreground">Demandeur</dt>

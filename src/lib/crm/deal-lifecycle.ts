@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
+import { logAudit } from "@/lib/audit/service";
 import type { LossReason } from "@/lib/crm/types";
 
 function revalidateDealViews() {
@@ -72,6 +73,23 @@ export async function transferDealToSales(dealId: string): Promise<TransferResul
     };
   }
 
+  // Mutation métier déjà confirmée réussie ci-dessus (RPC transactionnel,
+  // error vérifié) — jamais l'inverse (§40). Chemin distinct de
+  // moveDealStage/moveDealPosition : déposer une carte sur une étape
+  // "sales_entry" du Kanban CRM passe par ici, pas par ces deux-là.
+  const { data: dealRow } = await supabase.from("deals").select("name").eq("id", dealId).eq("workspace_id", workspace.id).maybeSingle();
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "crm.deal.transferred_to_sales",
+    module: "crm",
+    entityType: "deal",
+    entityId: dealId,
+    entityLabel: dealRow?.name ?? dealId,
+    metadata: { salesPipelineId: result.salesPipelineId, salesStageId: result.salesStageId },
+    source: "web",
+  });
+
   revalidateDealViews();
   return { success: true, salesPipelineId: result.salesPipelineId, salesStageId: result.salesStageId };
 }
@@ -102,7 +120,7 @@ export async function markCrmDealLost(params: MarkCrmLostParams) {
 
   const { data: deal, error: dealError } = await supabase
     .from("deals")
-    .select("id, stage_id, status, crm_status")
+    .select("id, name, stage_id, status, crm_status")
     .eq("id", dealId)
     .eq("workspace_id", workspace.id)
     .single();
@@ -142,6 +160,22 @@ export async function markCrmDealLost(params: MarkCrmLostParams) {
     payload: { reason, competitor: competitor?.trim() || null },
   });
 
+  // Mutation métier déjà confirmée réussie ci-dessus (error vérifié) — jamais
+  // l'inverse (§40). Chemin distinct de moveDealPosition : déposer une carte
+  // sur une étape de type "lost" du Kanban CRM passe par ici.
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "crm.deal.lost",
+    module: "crm",
+    entityType: "deal",
+    entityId: dealId,
+    entityLabel: deal.name ?? dealId,
+    changes: [{ field: "crm_status", oldValue: deal.crm_status, newValue: "lost" }],
+    metadata: { reason, competitor: competitor?.trim() || null },
+    source: "web",
+  });
+
   revalidateDealViews();
   return { success: true };
 }
@@ -175,7 +209,7 @@ export async function reopenCrmDeal(params: ReopenCrmDealParams) {
 
   const { data: deal, error: dealError } = await supabase
     .from("deals")
-    .select("id, stage_id")
+    .select("id, name, stage_id")
     .eq("id", dealId)
     .eq("workspace_id", workspace.id)
     .single();
@@ -229,6 +263,19 @@ export async function reopenCrmDeal(params: ReopenCrmDealParams) {
     actorId: user.id,
     type: "crm_deal_reopened",
     payload: {},
+  });
+
+  // Mutation métier déjà confirmée réussie ci-dessus (error vérifié) — jamais l'inverse (§40).
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "crm.deal.reopened",
+    module: "crm",
+    entityType: "deal",
+    entityId: dealId,
+    entityLabel: deal.name ?? dealId,
+    changes: [{ field: "crm_status", oldValue: "lost", newValue: "open" }],
+    source: "web",
   });
 
   revalidateDealViews();

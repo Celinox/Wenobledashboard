@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ClientProjectCustomField, ClientProjectTaskCustomValue } from "@/lib/client-projects/types";
 import { setCustomFieldValue } from "@/lib/client-projects/actions";
+import type { ProfileRow } from "@/lib/crm/queries";
 
 function currentValue(field: ClientProjectCustomField, value: ClientProjectTaskCustomValue | undefined): string {
   if (!value) return "";
@@ -30,12 +31,14 @@ export function TaskCustomFieldsPanel({
   projectId,
   fields,
   values,
+  profiles,
   onChanged,
 }: {
   taskId: string;
   projectId: string;
   fields: ClientProjectCustomField[];
   values: ClientProjectTaskCustomValue[];
+  profiles: ProfileRow[];
   onChanged: () => void;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -88,6 +91,28 @@ export function TaskCustomFieldsPanel({
                   <SelectContent>
                     <SelectItem value="true">Oui</SelectItem>
                     <SelectItem value="false">Non</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : field.field_type === "user" ? (
+                // Sélecteur de membre réel — stocke l'id du profil (identifiant
+                // stable), jamais un nom libre (§16 du brief de solidification).
+                <Select value={value || "none"} onValueChange={(v) => v && handleChange(field, v === "none" ? "" : v)} disabled={isPending}>
+                  <SelectTrigger id={`custom-${field.id}`} className="w-full">
+                    <SelectValue placeholder="Non assigné">
+                      {(v: string | null) => {
+                        if (!v || v === "none") return "Non assigné";
+                        const p = profiles.find((pr) => pr.id === v);
+                        return p ? p.full_name || p.email : "Non assigné";
+                      }}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Non assigné</SelectItem>
+                    {profiles.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.full_name || p.email}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               ) : field.field_type === "select" ? (

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Flag, Plus, X } from "lucide-react";
+import { Flag, Pencil, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,7 +21,7 @@ import {
   type MilestoneStatus,
 } from "@/lib/client-projects/types";
 import type { ProfileRow } from "@/lib/crm/queries";
-import { createMilestone, linkTaskToMilestone, setMilestoneStatus, unlinkTaskFromMilestone } from "@/lib/client-projects/actions";
+import { createMilestone, linkTaskToMilestone, setMilestoneStatus, unlinkTaskFromMilestone, updateMilestone } from "@/lib/client-projects/actions";
 
 function initials(name: string) {
   return name.split(" ").filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("");
@@ -42,9 +42,24 @@ export function MilestonesTab({
 }) {
   const [isPending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<ClientProjectMilestone | null>(null);
   const [closing, setClosing] = useState<ClientProjectMilestone | null>(null);
   const [validationComment, setValidationComment] = useState("");
   const router = useRouter();
+
+  function handleEdit(formData: FormData) {
+    formData.set("projectId", projectId);
+    startTransition(async () => {
+      const result = await updateMilestone(formData);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success("Jalon mis à jour.");
+      setEditing(null);
+      router.refresh();
+    });
+  }
 
   function handleCreate(formData: FormData) {
     formData.set("projectId", projectId);
@@ -216,7 +231,18 @@ export function MilestonesTab({
                       )}
                     </div>
                   </div>
-                  <MilestoneStatusBadge status={late ? "late" : milestone.status} />
+                  <div className="flex items-center gap-1.5">
+                    <MilestoneStatusBadge status={late ? "late" : milestone.status} />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Modifier le jalon ${milestone.name}`}
+                      onClick={() => setEditing(milestone)}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pl-6">
@@ -271,6 +297,58 @@ export function MilestonesTab({
           })}
         </div>
       )}
+
+      <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Modifier le jalon</DialogTitle>
+          </DialogHeader>
+          {editing && (
+            <form action={handleEdit} className="space-y-4">
+              <input type="hidden" name="id" value={editing.id} />
+              <div className="space-y-1.5">
+                <Label htmlFor="ms-edit-name">Nom</Label>
+                <Input id="ms-edit-name" name="name" defaultValue={editing.name} required />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ms-edit-description">Description</Label>
+                <Textarea id="ms-edit-description" name="description" rows={2} defaultValue={editing.description ?? ""} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="ms-edit-owner">Responsable</Label>
+                  <Select name="ownerUserId" defaultValue={editing.owner_user_id ?? "none"}>
+                    <SelectTrigger id="ms-edit-owner" className="w-full">
+                      <SelectValue placeholder="Non assigné">
+                        {(value: string | null) => {
+                          if (!value || value === "none") return "Non assigné";
+                          const p = profiles.find((pr) => pr.id === value);
+                          return p ? p.full_name || p.email : "Non assigné";
+                        }}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Non assigné</SelectItem>
+                      {profiles.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.full_name || p.email}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ms-edit-due">Date cible</Label>
+                  <Input id="ms-edit-due" name="dueDate" type="date" defaultValue={editing.due_date ?? ""} />
+                </div>
+              </div>
+              <Button type="submit" disabled={isPending} className="w-full">
+                Enregistrer
+              </Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!closing} onOpenChange={(v) => !v && setClosing(null)}>
         <DialogContent>

@@ -3,13 +3,13 @@
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Pin, PinOff, ExternalLink, Archive } from "lucide-react";
+import { Pin, PinOff, ExternalLink, Archive, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/crm/empty-state";
 import { FileText } from "lucide-react";
 import { DocumentStatusBadge } from "@/lib/client-projects/badges";
 import { DOCUMENT_TYPE_LABELS, type ClientProjectDocument } from "@/lib/client-projects/types";
-import { togglePinDocument, archiveDocument } from "@/lib/client-projects/actions";
+import { togglePinDocument, archiveDocument, getDocumentSignedUrl } from "@/lib/client-projects/actions";
 import { AddDocumentDialog } from "./add-document-dialog";
 
 export function DocumentsTab({ projectId, documents }: { projectId: string; documents: ClientProjectDocument[] }) {
@@ -29,6 +29,15 @@ export function DocumentsTab({ projectId, documents }: { projectId: string; docu
       if (result?.error) toast.error(result.error);
       else router.refresh();
     });
+  }
+
+  async function handleDownload(doc: ClientProjectDocument) {
+    const result = await getDocumentSignedUrl(doc.id);
+    if (result?.error || !result?.url) {
+      toast.error(result?.error ?? "Impossible de générer le lien de téléchargement.");
+      return;
+    }
+    window.open(result.url, "_blank", "noreferrer");
   }
 
   function handleArchive(doc: ClientProjectDocument) {
@@ -60,6 +69,11 @@ export function DocumentsTab({ projectId, documents }: { projectId: string; docu
           {doc.external_url && (
             <Button variant="ghost" size="icon-sm" render={<a href={doc.external_url} target="_blank" rel="noreferrer" />}>
               <ExternalLink className="size-4" />
+            </Button>
+          )}
+          {doc.file_reference && (
+            <Button variant="ghost" size="icon-sm" aria-label={`Télécharger ${doc.name}`} onClick={() => handleDownload(doc)}>
+              <Download className="size-4" />
             </Button>
           )}
           <Button variant="ghost" size="icon-sm" onClick={() => togglePin(doc)} disabled={isPending}>

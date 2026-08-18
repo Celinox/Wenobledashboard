@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
+import { assertCanAccessClientProject } from "./permissions";
+import type { WorkspaceMemberRole } from "@/lib/workspace/types";
 import type {
   ClientProject,
   ClientProjectBlocker,
@@ -75,7 +77,12 @@ export async function getClientProjects(
   return filterVisibleProjects(supabase, projects, userId, canSeeAllConfidential);
 }
 
-export async function getClientProjectById(supabase: SupabaseClient, workspaceId: string, projectId: string) {
+export async function getClientProjectById(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  projectId: string,
+  viewer: { userId: string; role: WorkspaceMemberRole }
+) {
   const { data, error } = await supabase
     .from("client_projects")
     .select(PROJECT_COLUMNS)
@@ -86,7 +93,11 @@ export async function getClientProjectById(supabase: SupabaseClient, workspaceId
     if (isMissingTableError(error.code) || isMissingColumnError(error.code)) return null;
     throw error;
   }
-  return data ? normalizeProject(data as unknown as Record<string, unknown>) : null;
+  if (!data) return null;
+
+  const project = normalizeProject(data as unknown as Record<string, unknown>);
+  const allowed = await assertCanAccessClientProject(supabase, workspaceId, viewer.userId, viewer.role, project);
+  return allowed ? project : null;
 }
 
 export async function getProjectSections(supabase: SupabaseClient, projectId: string) {
@@ -523,7 +534,9 @@ export async function getTaskComments(supabase: SupabaseClient, taskId: string) 
       "id, task_id, project_id, user_id, parent_comment_id, content, mentioned_user_ids, created_at, updated_at, deleted_at, author:profiles(id, full_name, email, avatar_url)"
     )
     .eq("task_id", taskId)
-    .is("deleted_at", null)
+    // Pas de filtre deleted_at ici : un commentaire supprimé (soft-delete)
+    // doit rester récupérable pour que ses réponses (parent_comment_id)
+    // gardent leur contexte — masquer plutôt que retirer, cf. P9 solidification.
     .order("created_at", { ascending: true });
   if (error) {
     if (isMissingTableError(error.code) || isMissingColumnError(error.code)) return [];

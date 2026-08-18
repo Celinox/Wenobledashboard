@@ -97,7 +97,11 @@ export function TaskRelationsPanel({
     fd.set("taskId", taskId);
     fd.set("projectId", projectId);
     startTransition(async () => {
-      await removeTaskDependency(fd);
+      const result = await removeTaskDependency(fd);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
       onChanged();
     });
   }

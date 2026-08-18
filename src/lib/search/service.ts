@@ -142,7 +142,7 @@ async function searchProspects(ctx: Ctx): Promise<SearchResultItem[]> {
 }
 
 async function searchClientProjects(ctx: Ctx): Promise<{ items: SearchResultItem[]; visibleIds: Set<string> }> {
-  const canSeeAll = canSeeAllConfidentialClientProjects(ctx.role);
+  const canSeeAll = await canSeeAllConfidentialClientProjects(ctx.supabase, ctx.workspaceId, ctx.userId);
   const projects = await getClientProjects(ctx.supabase, ctx.workspaceId, ctx.userId, canSeeAll, { includeArchived: true });
   const visibleIds = new Set(projects.map((p) => p.id));
   if (!typeAllowed(ctx, "client_project")) return { items: [], visibleIds };

@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
+import { logAudit } from "@/lib/audit/service";
 
 const EXTENDED_DEAL_FIELDS = ["currency", "probability", "priority", "source"] as const;
 
@@ -463,6 +464,18 @@ export async function updateDeal(formData: FormData) {
           to: newStage?.name,
         },
       });
+      // Mutation déjà confirmée réussie plus haut (error vérifié) — jamais l'inverse (§40).
+      await logAudit(supabase, {
+        workspaceId: workspace.id,
+        actor: { type: "user", userId: actorId },
+        action: "crm.deal.stage_changed",
+        module: "crm",
+        entityType: "deal",
+        entityId: id,
+        entityLabel: fields.name,
+        changes: [{ field: "stage", oldValue: extractStageName(before.pipeline_stages), newValue: newStage?.name ?? null }],
+        source: "web",
+      });
     }
     if (before.owner_id !== fields.owner_id) {
       await logActivity(supabase, {
@@ -888,11 +901,22 @@ export async function importDeals(
 export async function moveDealPosition(dealId: string, stageId: string, position: number) {
   if (!dealId || !stageId) return { error: "Requête invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
 
   if (!(await belongsToWorkspace(supabase, "pipeline_stages", stageId, workspace.id))) {
     return { error: "Étape introuvable." };
   }
+
+  // Chemin réellement emprunté par le glisser-déposer du Kanban CRM Affaires
+  // (distinct de moveDealStage, dédiée au Kanban Ventes) — état "avant"
+  // nécessaire pour savoir si l'étape a réellement changé (pas juste un
+  // réordonnancement dans la même colonne) et pour l'Audit Log.
+  const { data: before } = await supabase
+    .from("deals")
+    .select("name, stage_id, pipeline_stages!deals_stage_id_fkey(name)")
+    .eq("id", dealId)
+    .eq("workspace_id", workspace.id)
+    .maybeSingle();
 
   const { error } = await supabase
     .from("deals")
@@ -900,6 +924,24 @@ export async function moveDealPosition(dealId: string, stageId: string, position
     .eq("id", dealId)
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
+
+  // Mutation métier déjà confirmée réussie ci-dessus (error vérifié) — jamais
+  // l'inverse (§40 du brief Audit Log). Aucun événement si la carte a juste
+  // été réordonnée dans la même colonne (stage_id inchangé).
+  if (before && before.stage_id !== stageId) {
+    const { data: newStage } = await supabase.from("pipeline_stages").select("name").eq("id", stageId).eq("workspace_id", workspace.id).maybeSingle();
+    await logAudit(supabase, {
+      workspaceId: workspace.id,
+      actor: { type: "user", userId: user.id },
+      action: "crm.deal.stage_changed",
+      module: "crm",
+      entityType: "deal",
+      entityId: dealId,
+      entityLabel: before.name ?? dealId,
+      changes: [{ field: "stage", oldValue: extractStageName(before.pipeline_stages), newValue: newStage?.name ?? null }],
+      source: "web",
+    });
+  }
 
   revalidatePath("/crm/affaires");
   return { success: true };

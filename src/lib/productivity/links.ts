@@ -12,6 +12,14 @@ import { getOrCreateBoard } from "./queries";
 
 export type ProductivitySourceType = "internal_task" | "client_project_task";
 
+// Décision volontaire (P4, solidification) : le responsable métier de la
+// tâche source (assignee_user_id) N'EST JAMAIS répercuté sur owner_user_id
+// ici. Ce sont deux notions distinctes — le responsable désigne qui doit
+// faire la tâche, owner_user_id désigne qui a personnellement choisi de la
+// suivre dans Productivity (pas forcément la même personne, et plusieurs
+// personnes peuvent suivre du temps sur la même tâche source). Forcer cette
+// synchronisation déplacerait le suivi de temps de quelqu'un d'autre.
+
 export async function getMyProductivityLink(sourceType: ProductivitySourceType, sourceId: string) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const { data } = await supabase
@@ -118,19 +126,31 @@ export async function getSourceTimeSummary(sourceType: ProductivitySourceType, s
   const canViewOthers = (await can(supabase, workspace.id, user.id, "productivity.time.view_others")).allowed;
   const visibleLinks = links.filter((l) => l.owner_user_id === user.id || canViewOthers);
 
-  const byUser = await Promise.all(
-    visibleLinks.map(async (link) => {
-      const { data: entries } = await supabase
-        .from("productivity_time_entries")
-        .select("duration_seconds, final_duration_seconds, started_at, status")
-        .eq("task_id", link.id)
-        .neq("status", "cancelled");
-      const seconds = (entries ?? []).reduce((sum, e) => sum + (e.final_duration_seconds ?? e.duration_seconds ?? 0), 0);
-      const lastSessionAt = (entries ?? []).reduce<string | null>((max, e) => (!max || e.started_at > max ? e.started_at : max), null);
-      const ownerRef = Array.isArray(link.owner) ? link.owner[0] : link.owner;
-      return { userId: link.owner_user_id as string, name: ownerRef?.full_name || ownerRef?.email || "Membre", seconds, lastSessionAt };
-    })
-  );
+  // Une seule requête batchée (`in`) plutôt qu'une requête par lien — corrige
+  // le N+1 identifié en solidification P8, comportement identique.
+  const { data: allEntries } = await supabase
+    .from("productivity_time_entries")
+    .select("task_id, duration_seconds, final_duration_seconds, started_at, status")
+    .in(
+      "task_id",
+      visibleLinks.map((l) => l.id)
+    )
+    .neq("status", "cancelled");
+
+  const entriesByTaskId = new Map<string, { duration_seconds: number | null; final_duration_seconds: number | null; started_at: string }[]>();
+  for (const e of allEntries ?? []) {
+    const list = entriesByTaskId.get(e.task_id as string) ?? [];
+    list.push(e);
+    entriesByTaskId.set(e.task_id as string, list);
+  }
+
+  const byUser = visibleLinks.map((link) => {
+    const entries = entriesByTaskId.get(link.id as string) ?? [];
+    const seconds = entries.reduce((sum, e) => sum + (e.final_duration_seconds ?? e.duration_seconds ?? 0), 0);
+    const lastSessionAt = entries.reduce<string | null>((max, e) => (!max || e.started_at > max ? e.started_at : max), null);
+    const ownerRef = Array.isArray(link.owner) ? link.owner[0] : link.owner;
+    return { userId: link.owner_user_id as string, name: ownerRef?.full_name || ownerRef?.email || "Membre", seconds, lastSessionAt };
+  });
 
   return { totalSeconds: byUser.reduce((sum, u) => sum + u.seconds, 0), byUser };
 }

@@ -6,6 +6,9 @@ import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { isMissingTableError } from "@/lib/supabase/errors";
 import { validateReparent } from "@/lib/task-hierarchy/reparent";
 import { syncTaskCalendarEvent } from "@/lib/productivity/calendar-sync";
+import { requirePermission } from "@/lib/permissions/service";
+import { assertCanManageClientProject } from "./permissions";
+import { logAudit, auditUpdate } from "@/lib/audit/service";
 import {
   isDependencySatisfied,
   type BlockerSeverity,
@@ -119,6 +122,9 @@ export async function createClientProject(formData: FormData) {
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
+  const permError = await requirePermission(supabase, workspace.id, user.id, "client_project.create");
+  if (permError) return { error: permError };
+
   if (!(await prospectBelongsToWorkspace(supabase, fields.client_id, workspace.id))) {
     return { error: "Client introuvable." };
   }
@@ -162,6 +168,16 @@ export async function createClientProject(formData: FormData) {
     eventType: "project_created",
     userId: user.id,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.project.created",
+    module: "client_project",
+    entityType: "project",
+    entityId: project.id as string,
+    entityLabel: fields.name,
+    source: "web",
+  });
 
   revalidateAll();
   return { success: true, projectId: project.id as string };
@@ -175,6 +191,9 @@ export async function updateClientProject(formData: FormData) {
   }
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", id);
+  if (!access.ok) return { error: access.error };
 
   const { data: before } = await supabase
     .from("client_projects")
@@ -223,6 +242,24 @@ export async function updateClientProject(formData: FormData) {
     });
   }
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.project.updated",
+    module: "client_project",
+    entityType: "project",
+    entityId: id,
+    entityLabel: fields.name,
+    changes: [
+      ...(before.project_owner_user_id !== fields.project_owner_user_id
+        ? [{ field: "project_owner_user_id", oldValue: before.project_owner_user_id, newValue: fields.project_owner_user_id }]
+        : []),
+      ...(before.due_date !== fields.due_date ? [{ field: "due_date", oldValue: before.due_date, newValue: fields.due_date }] : []),
+      { field: "client_id", oldValue: null, newValue: fields.client_id },
+    ],
+    source: "web",
+  });
+
   revalidateAll(id);
   return { success: true };
 }
@@ -246,6 +283,10 @@ export async function setClientProjectStatus(formData: FormData) {
   if (!id || !ALLOWED_STATUSES.includes(status)) return { error: "Statut invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  const statusPermission = status === "archived" ? "client_project.archive" : "client_project.update";
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, statusPermission, id);
+  if (!access.ok) return { error: access.error };
 
   const { data: before } = await supabase
     .from("client_projects")
@@ -272,6 +313,16 @@ export async function setClientProjectStatus(formData: FormData) {
     oldValue: before.status,
     newValue: status,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: status === "archived" ? "client_project.project.archived" : "client_project.project.status_changed",
+    module: "client_project",
+    entityType: "project",
+    entityId: id,
+    changes: [{ field: "status", oldValue: before.status, newValue: status }],
+    source: "web",
+  });
 
   revalidateAll(id);
   return { success: true };
@@ -282,10 +333,9 @@ export async function createProjectSection(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
   if (!projectId || !name) return { error: "Le nom de la section est requis." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, projectId, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
 
   const { data: existing } = await supabase
     .from("client_project_sections")
@@ -295,9 +345,11 @@ export async function createProjectSection(formData: FormData) {
     .limit(1);
   const nextPosition = (existing?.[0]?.position ?? 0) + 1;
 
-  const { error } = await supabase
+  const { data: section, error } = await supabase
     .from("client_project_sections")
-    .insert({ project_id: projectId, name, position: nextPosition, workspace_id: workspace.id });
+    .insert({ project_id: projectId, name, position: nextPosition, workspace_id: workspace.id })
+    .select("id")
+    .single();
   if (error) {
     if (isMissingTableError(error.code)) {
       return { error: "Le module Projets clients nécessite la migration de base de données 0018." };
@@ -305,23 +357,60 @@ export async function createProjectSection(formData: FormData) {
     return { error: error.message };
   }
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.section.created",
+    module: "client_project",
+    entityType: "section",
+    entityId: section.id as string,
+    entityLabel: name,
+    source: "web",
+  });
+
   revalidateAll(projectId);
   return { success: true };
+}
+
+async function assertSectionInProject(supabase: SupabaseClient, sectionId: string, projectId: string, workspaceId: string) {
+  const { data } = await supabase
+    .from("client_project_sections")
+    .select("id")
+    .eq("id", sectionId)
+    .eq("project_id", projectId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  return Boolean(data);
 }
 
 export async function renameProjectSection(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   const name = String(formData.get("name") ?? "").trim();
-  if (!id || !name) return { error: "Nom invalide." };
+  if (!id || !projectId || !name) return { error: "Nom invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertSectionInProject(supabase, id, projectId, workspace.id))) return { error: "Section introuvable dans ce projet." };
+
   const { error } = await supabase
     .from("client_project_sections")
     .update({ name })
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
+
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.section.renamed",
+    module: "client_project",
+    entityType: "section",
+    entityId: id,
+    entityLabel: name,
+    source: "web",
+  });
 
   revalidateAll(projectId);
   return { success: true };
@@ -332,9 +421,12 @@ export async function renameProjectSection(formData: FormData) {
 export async function deleteProjectSection(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!id) return { error: "Section invalide." };
+  if (!id || !projectId) return { error: "Section invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertSectionInProject(supabase, id, projectId, workspace.id))) return { error: "Section introuvable dans ce projet." };
 
   await supabase
     .from("client_project_tasks")
@@ -344,6 +436,16 @@ export async function deleteProjectSection(formData: FormData) {
 
   const { error } = await supabase.from("client_project_sections").delete().eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
+
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.section.deleted",
+    module: "client_project",
+    entityType: "section",
+    entityId: id,
+    source: "web",
+  });
 
   revalidateAll(projectId);
   return { success: true };
@@ -372,9 +474,8 @@ export async function createClientProjectTask(formData: FormData) {
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
-  if (!(await clientProjectBelongsToWorkspace(supabase, fields.project_id, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.create", fields.project_id);
+  if (!access.ok) return { error: access.error };
   if (fields.assignee_user_id && !(await isActiveWorkspaceMember(supabase, fields.assignee_user_id, workspace.id))) {
     return { error: "Le responsable sélectionné n'appartient pas à ce workspace." };
   }
@@ -419,6 +520,16 @@ export async function createClientProjectTask(formData: FormData) {
     userId: user.id,
     newValue: fields.title,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.task.created",
+    module: "client_project",
+    entityType: "task",
+    entityId: task.id as string,
+    entityLabel: fields.title,
+    source: "web",
+  });
 
   revalidateAll(fields.project_id);
   return { success: true, taskId: task.id as string };
@@ -429,16 +540,18 @@ export async function updateClientProjectTask(formData: FormData) {
   const fields = taskFieldsFromForm(formData);
   if (!id || !fields.title) return { error: "Le titre est requis." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
 
   const { data: existing } = await supabase
     .from("client_project_tasks")
-    .select("id, project_id")
+    .select("id, project_id, assignee_user_id, due_date")
     .eq("id", id)
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!existing) return { error: "Tâche introuvable." };
 
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", existing.project_id);
+  if (!access.ok) return { error: access.error };
   if (fields.assignee_user_id && !(await isActiveWorkspaceMember(supabase, fields.assignee_user_id, workspace.id))) {
     return { error: "Le responsable sélectionné n'appartient pas à ce workspace." };
   }
@@ -457,6 +570,19 @@ export async function updateClientProjectTask(formData: FormData) {
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
+
+  await auditUpdate(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    module: "client_project",
+    entityType: "task",
+    entityId: id,
+    entityLabel: fields.title,
+    before: existing as Record<string, unknown>,
+    after: { assignee_user_id: fields.assignee_user_id, due_date: fields.due_date },
+    fields: ["assignee_user_id", "due_date"],
+    source: "web",
+  });
 
   revalidateAll(existing.project_id);
   return { success: true };
@@ -491,6 +617,9 @@ export async function setClientTaskStatus(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!before) return { error: "Tâche introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.status.update", before.project_id);
+  if (!access.ok) return { error: access.error };
 
   if (before.dependency_blocked && STATUSES_REQUIRING_DEPENDENCIES_DONE.includes(status)) {
     const { data: deps } = await supabase
@@ -527,6 +656,17 @@ export async function setClientTaskStatus(formData: FormData) {
     userId: user.id,
     oldValue: before.status,
     newValue: status,
+  });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.task.status_changed",
+    module: "client_project",
+    entityType: "task",
+    entityId: id,
+    entityLabel: before.title,
+    changes: [{ field: "status", oldValue: before.status, newValue: status }],
+    source: "web",
   });
 
   // Cette tâche peut elle-même être la dépendance d'autres tâches : tout
@@ -591,6 +731,16 @@ export async function forceStartClientTask(formData: FormData) {
     oldValue: task.status,
     newValue: justification,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.task.force_started",
+    module: "client_project",
+    entityType: "task",
+    entityId: id,
+    metadata: { justification },
+    source: "web",
+  });
 
   revalidateAll(task.project_id);
   return { success: true };
@@ -601,7 +751,7 @@ export async function rescheduleClientProjectTask(formData: FormData) {
   const dueDate = String(formData.get("dueDate") ?? "").trim() || null;
   if (!id) return { error: "Tâche invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
   const { data: before } = await supabase
     .from("client_project_tasks")
     .select("project_id")
@@ -609,6 +759,9 @@ export async function rescheduleClientProjectTask(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!before) return { error: "Tâche introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", before.project_id);
+  if (!access.ok) return { error: access.error };
 
   const { error } = await supabase
     .from("client_project_tasks")
@@ -625,7 +778,7 @@ export async function deleteClientProjectTask(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return { error: "Tâche invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
   const { data: before } = await supabase
     .from("client_project_tasks")
     .select("project_id, title")
@@ -633,6 +786,9 @@ export async function deleteClientProjectTask(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!before) return { error: "Tâche introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.delete", before.project_id);
+  if (!access.ok) return { error: access.error };
 
   // Nettoyage des tâches Productivity personnelles ouvertes via "Commencer la
   // tâche" (liaison polymorphe linked_entity_type/id, pas de FK possible) —
@@ -674,6 +830,17 @@ export async function deleteClientProjectTask(formData: FormData) {
   const { error } = await supabase.from("client_project_tasks").delete().eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.task.deleted",
+    module: "client_project",
+    entityType: "task",
+    entityId: id,
+    entityLabel: before.title,
+    source: "web",
+  });
+
   revalidateAll(before.project_id);
   return { success: true };
 }
@@ -685,7 +852,7 @@ export async function moveTaskToSection(formData: FormData) {
   const sectionId = nullableSelect(formData.get("sectionId"));
   if (!id) return { error: "Tâche invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
   const { data: task } = await supabase
     .from("client_project_tasks")
     .select("project_id")
@@ -693,6 +860,9 @@ export async function moveTaskToSection(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!task) return { error: "Tâche introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", task.project_id);
+  if (!access.ok) return { error: access.error };
 
   if (sectionId) {
     const { data: section } = await supabase
@@ -728,13 +898,12 @@ function documentFieldsFromForm(formData: FormData) {
 export async function addProjectDocument(formData: FormData) {
   const fields = documentFieldsFromForm(formData);
   if (!fields.project_id || !fields.name) return { error: "Le nom du document est requis." };
-  if (!fields.external_url) return { error: "Un lien est requis (le dépôt de fichier arrivera plus tard)." };
+  if (!fields.external_url) return { error: "Un lien est requis." };
   if (!/^https?:\/\//i.test(fields.external_url)) return { error: "Le lien doit commencer par http:// ou https://." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, fields.project_id, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.upload", fields.project_id);
+  if (!access.ok) return { error: access.error };
 
   const { data: doc, error } = await supabase
     .from("client_project_documents")
@@ -757,18 +926,51 @@ export async function addProjectDocument(formData: FormData) {
     userId: user.id,
     newValue: fields.name,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.document.added",
+    module: "client_project",
+    entityType: "document",
+    entityId: doc.id as string,
+    entityLabel: fields.name,
+    source: "web",
+  });
 
   revalidateAll(fields.project_id);
   return { success: true };
+}
+
+// Un document appartient toujours à UN projet ; sans cette vérification un
+// `id` de document valide dans le workspace mais un `projectId` arbitraire
+// dans le formulaire permettrait de muter un document d'un autre projet
+// (potentiellement confidentiel) — fail closed.
+async function assertDocumentInProject(supabase: SupabaseClient, documentId: string, projectId: string, workspaceId: string) {
+  const { data } = await supabase
+    .from("client_project_documents")
+    .select("id")
+    .eq("id", documentId)
+    .eq("project_id", projectId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  return Boolean(data);
 }
 
 export async function togglePinDocument(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   const pinned = formData.get("pinned") === "true";
-  if (!id) return { error: "Document invalide." };
+  if (!id || !projectId) return { error: "Document invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  // Pas de permission "pin" dédiée dans le catalogue : `document.archive`
+  // regroupe les mutations de méta-données de document autres que l'upload.
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.archive", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertDocumentInProject(supabase, id, projectId, workspace.id))) {
+    return { error: "Document introuvable dans ce projet." };
+  }
+
   const { error } = await supabase
     .from("client_project_documents")
     .update({ is_pinned: pinned })
@@ -784,9 +986,15 @@ export async function setDocumentStatus(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   const status = String(formData.get("status") ?? "") as DocumentStatus;
-  if (!id) return { error: "Document invalide." };
+  if (!id || !projectId) return { error: "Document invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.archive", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertDocumentInProject(supabase, id, projectId, workspace.id))) {
+    return { error: "Document introuvable dans ce projet." };
+  }
+
   const { error } = await supabase
     .from("client_project_documents")
     .update({ status })
@@ -801,15 +1009,31 @@ export async function setDocumentStatus(formData: FormData) {
 export async function archiveDocument(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!id) return { error: "Document invalide." };
+  if (!id || !projectId) return { error: "Document invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.archive", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertDocumentInProject(supabase, id, projectId, workspace.id))) {
+    return { error: "Document introuvable dans ce projet." };
+  }
+
   const { error } = await supabase
     .from("client_project_documents")
     .update({ archived_at: new Date().toISOString() })
     .eq("id", id)
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
+
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.document.archived",
+    module: "client_project",
+    entityType: "document",
+    entityId: id,
+    source: "web",
+  });
 
   revalidateAll(projectId);
   return { success: true };
@@ -823,6 +1047,11 @@ export async function duplicateClientProject(formData: FormData) {
   if (!sourceId) return { error: "Projet invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+
+  const createAccess = await requirePermission(supabase, workspace.id, user.id, "client_project.create");
+  if (createAccess) return { error: createAccess };
+  const sourceAccess = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.view.workspace", sourceId);
+  if (!sourceAccess.ok) return { error: sourceAccess.error };
 
   const { data: source } = await supabase
     .from("client_projects")
@@ -856,20 +1085,26 @@ export async function duplicateClientProject(formData: FormData) {
     .eq("project_id", sourceId)
     .order("position", { ascending: true });
 
+  // Insertion en lot (bulk insert) plutôt qu'une requête séquentielle par
+  // ligne — corrige la boucle séquentielle identifiée en solidification P8.
+  // Postgres/PostgREST préserve l'ordre des lignes retournées pour un bulk
+  // insert simple, ce qui permet de reconstituer sectionIdMap/taskIdMap par index.
   const sectionIdMap = new Map<string, string>();
-  for (const section of sections ?? []) {
-    const { data: newSection } = await supabase
+  const sourceSections = sections ?? [];
+  if (sourceSections.length > 0) {
+    const { data: newSections } = await supabase
       .from("client_project_sections")
-      .insert({
-        project_id: newProject.id,
-        name: section.name,
-        description: section.description,
-        position: section.position,
-        workspace_id: workspace.id,
-      })
-      .select("id")
-      .single();
-    if (newSection) sectionIdMap.set(section.id, newSection.id);
+      .insert(
+        sourceSections.map((section) => ({
+          project_id: newProject.id,
+          name: section.name,
+          description: section.description,
+          position: section.position,
+          workspace_id: workspace.id,
+        }))
+      )
+      .select("id");
+    (newSections ?? []).forEach((row, i) => sectionIdMap.set(sourceSections[i].id, row.id as string));
   }
 
   const { data: tasks } = await supabase
@@ -880,25 +1115,32 @@ export async function duplicateClientProject(formData: FormData) {
     .order("position", { ascending: true });
 
   const taskIdMap = new Map<string, string>();
-  for (const task of tasks ?? []) {
-    const { data: newTask } = await supabase
+  // Les tâches d'un même niveau sont indépendantes entre elles (leur parent,
+  // s'il existe, appartient toujours au niveau précédent) : on les insère en
+  // lot par profondeur, jamais une par une — seuls les 3 niveaux (0/1/2)
+  // restent séquentiels, ce qui est nécessaire pour résoudre parent_task_id.
+  for (let depth = 0; depth <= 2; depth++) {
+    const level = (tasks ?? []).filter((t) => t.depth === depth);
+    if (level.length === 0) continue;
+    const { data: newTasks } = await supabase
       .from("client_project_tasks")
-      .insert({
-        project_id: newProject.id,
-        section_id: task.section_id ? (sectionIdMap.get(task.section_id) ?? null) : null,
-        parent_task_id: task.parent_task_id ? (taskIdMap.get(task.parent_task_id) ?? null) : null,
-        title: task.title,
-        description: task.description,
-        depth: task.depth,
-        priority: task.priority,
-        position: task.position,
-        status: "todo",
-        workspace_id: workspace.id,
-        created_by: user.id,
-      })
-      .select("id")
-      .single();
-    if (newTask) taskIdMap.set(task.id, newTask.id);
+      .insert(
+        level.map((task) => ({
+          project_id: newProject.id,
+          section_id: task.section_id ? (sectionIdMap.get(task.section_id) ?? null) : null,
+          parent_task_id: task.parent_task_id ? (taskIdMap.get(task.parent_task_id) ?? null) : null,
+          title: task.title,
+          description: task.description,
+          depth: task.depth,
+          priority: task.priority,
+          position: task.position,
+          status: "todo",
+          workspace_id: workspace.id,
+          created_by: user.id,
+        }))
+      )
+      .select("id");
+    (newTasks ?? []).forEach((row, i) => taskIdMap.set(level[i].id, row.id as string));
   }
 
   await logActivity(supabase, {
@@ -921,6 +1163,9 @@ export async function createClientProjectTemplate(formData: FormData) {
   if (!name) return { error: "Le nom du modèle est requis." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const permError = await requirePermission(supabase, workspace.id, user.id, "client_project.template.manage");
+  if (permError) return { error: permError };
+
   const { error } = await supabase
     .from("client_project_templates")
     .insert({ name, description, workspace_id: workspace.id, created_by: user.id });
@@ -962,14 +1207,24 @@ function milestoneFieldsFromForm(formData: FormData) {
   };
 }
 
+async function assertMilestoneInProject(supabase: SupabaseClient, milestoneId: string, projectId: string, workspaceId: string) {
+  const { data } = await supabase
+    .from("client_project_milestones")
+    .select("id")
+    .eq("id", milestoneId)
+    .eq("project_id", projectId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
 export async function createMilestone(formData: FormData) {
   const fields = milestoneFieldsFromForm(formData);
   if (!fields.project_id || !fields.name) return { error: "Le nom du jalon est requis." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, fields.project_id, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", fields.project_id);
+  if (!access.ok) return { error: access.error };
   if (fields.owner_user_id && !(await isActiveWorkspaceMember(supabase, fields.owner_user_id, workspace.id))) {
     return { error: "Le responsable sélectionné n'appartient pas à ce workspace." };
   }
@@ -982,9 +1237,11 @@ export async function createMilestone(formData: FormData) {
     .limit(1);
   const nextPosition = (existing?.[0]?.position ?? 0) + 1;
 
-  const { error } = await supabase
+  const { data: milestone, error } = await supabase
     .from("client_project_milestones")
-    .insert({ ...fields, position: nextPosition, workspace_id: workspace.id });
+    .insert({ ...fields, position: nextPosition, workspace_id: workspace.id })
+    .select("id")
+    .single();
   if (error) {
     if (isMissingTableError(error.code)) {
       return { error: "Les jalons nécessitent la migration de base de données 0019." };
@@ -1001,6 +1258,16 @@ export async function createMilestone(formData: FormData) {
     userId: user.id,
     newValue: fields.name,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.milestone.created",
+    module: "client_project",
+    entityType: "milestone",
+    entityId: milestone.id as string,
+    entityLabel: fields.name,
+    source: "web",
+  });
 
   revalidateAll(fields.project_id);
   return { success: true };
@@ -1009,9 +1276,14 @@ export async function createMilestone(formData: FormData) {
 export async function updateMilestone(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const fields = milestoneFieldsFromForm(formData);
-  if (!id || !fields.name) return { error: "Le nom du jalon est requis." };
+  if (!id || !fields.project_id || !fields.name) return { error: "Le nom du jalon est requis." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", fields.project_id);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertMilestoneInProject(supabase, id, fields.project_id, workspace.id))) {
+    return { error: "Jalon introuvable dans ce projet." };
+  }
   if (fields.owner_user_id && !(await isActiveWorkspaceMember(supabase, fields.owner_user_id, workspace.id))) {
     return { error: "Le responsable sélectionné n'appartient pas à ce workspace." };
   }
@@ -1039,9 +1311,15 @@ export async function setMilestoneStatus(formData: FormData) {
   const projectId = String(formData.get("projectId") ?? "");
   const status = String(formData.get("status") ?? "") as MilestoneStatus;
   const validationComment = String(formData.get("validationComment") ?? "").trim() || null;
-  if (!id || !ALLOWED_MILESTONE_STATUSES.includes(status)) return { error: "Statut invalide." };
+  if (!id || !projectId || !ALLOWED_MILESTONE_STATUSES.includes(status)) return { error: "Statut invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertMilestoneInProject(supabase, id, projectId, workspace.id))) {
+    return { error: "Jalon introuvable dans ce projet." };
+  }
+
   const patch: Record<string, unknown> = { status };
   if (status === "reached") {
     patch.completed_at = new Date().toISOString();
@@ -1055,6 +1333,17 @@ export async function setMilestoneStatus(formData: FormData) {
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.milestone.status_changed",
+    module: "client_project",
+    entityType: "milestone",
+    entityId: id,
+    changes: [{ field: "status", oldValue: null, newValue: status }],
+    source: "web",
+  });
+
   revalidateAll(projectId);
   return { success: true };
 }
@@ -1063,9 +1352,15 @@ export async function linkTaskToMilestone(formData: FormData) {
   const milestoneId = String(formData.get("milestoneId") ?? "");
   const taskId = String(formData.get("taskId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!milestoneId || !taskId) return { error: "Sélection invalide." };
+  if (!milestoneId || !taskId || !projectId) return { error: "Sélection invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
+  if (!(await assertMilestoneInProject(supabase, milestoneId, projectId, workspace.id))) return { error: "Jalon introuvable dans ce projet." };
+  const task = await taskBelongsToWorkspace(supabase, taskId, workspace.id);
+  if (!task || task.project_id !== projectId) return { error: "Tâche introuvable dans ce projet." };
+
   const { error } = await supabase
     .from("client_project_milestone_tasks")
     .insert({ milestone_id: milestoneId, task_id: taskId, workspace_id: workspace.id });
@@ -1082,9 +1377,12 @@ export async function unlinkTaskFromMilestone(formData: FormData) {
   const milestoneId = String(formData.get("milestoneId") ?? "");
   const taskId = String(formData.get("taskId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!milestoneId || !taskId) return { error: "Sélection invalide." };
+  if (!milestoneId || !taskId || !projectId) return { error: "Sélection invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase
     .from("client_project_milestone_tasks")
     .delete()
@@ -1213,6 +1511,9 @@ export async function createTaskDependency(formData: FormData) {
     return { error: "Une dépendance ne peut être créée qu'entre tâches du même projet." };
   }
 
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", task.project_id);
+  if (!access.ok) return { error: access.error };
+
   if (await wouldCreateDependencyCycle(supabase, taskId, dependsOnTaskId)) {
     return { error: "Cette dépendance créerait une boucle (dépendance circulaire) — action refusée." };
   }
@@ -1255,6 +1556,17 @@ export async function removeTaskDependency(formData: FormData) {
   if (!id) return { error: "Dépendance invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const { data: dep } = await supabase
+    .from("client_project_task_dependencies")
+    .select("id, project_id")
+    .eq("id", id)
+    .eq("workspace_id", workspace.id)
+    .maybeSingle();
+  if (!dep) return { error: "Dépendance introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", dep.project_id);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase
     .from("client_project_task_dependencies")
     .delete()
@@ -1298,6 +1610,9 @@ export async function resolveCancelledDependency(formData: FormData) {
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!dep) return { error: "Dépendance introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", dep.project_id);
+  if (!access.ok) return { error: access.error };
 
   if (decision === "removed") {
     const { error } = await supabase.from("client_project_task_dependencies").delete().eq("id", dependencyId);
@@ -1349,9 +1664,8 @@ export async function createBlocker(formData: FormData) {
   if (!fields.project_id || !fields.title) return { error: "Le titre du blocage est requis." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, fields.project_id, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", fields.project_id);
+  if (!access.ok) return { error: access.error };
 
   const { error } = await supabase
     .from("client_project_blockers")
@@ -1377,6 +1691,16 @@ export async function createBlocker(formData: FormData) {
     eventType: "blocker_declared",
     userId: user.id,
     newValue: fields.title,
+  });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.task.blocked",
+    module: "client_project",
+    entityType: fields.task_id ? "task" : "project",
+    entityId: fields.task_id ?? fields.project_id,
+    entityLabel: fields.title,
+    source: "web",
   });
 
   revalidateAll(fields.project_id);
@@ -1405,11 +1729,14 @@ export async function setBlockerStatus(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const { data: before } = await supabase
     .from("client_project_blockers")
-    .select("task_id, status")
+    .select("task_id, status, project_id")
     .eq("id", id)
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!before) return { error: "Blocage introuvable." };
+
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", before.project_id ?? projectId);
+  if (!access.ok) return { error: access.error };
 
   const patch: Record<string, unknown> = { status };
   if (resolution) patch.resolution = resolution;
@@ -1432,6 +1759,16 @@ export async function setBlockerStatus(formData: FormData) {
     oldValue: before.status,
     newValue: status,
   });
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: isClosing ? "client_project.task.unblocked" : "client_project.task.blocker_status_changed",
+    module: "client_project",
+    entityType: before.task_id ? "task" : "project",
+    entityId: before.task_id ?? projectId,
+    changes: [{ field: "status", oldValue: before.status, newValue: status }],
+    source: "web",
+  });
 
   revalidateAll(projectId);
   return { success: true };
@@ -1449,11 +1786,16 @@ export async function addTaskComment(formData: FormData) {
   if (!taskId || !content) return { error: "Le commentaire ne peut pas être vide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
-  if (!(await taskBelongsToWorkspace(supabase, taskId, workspace.id))) return { error: "Tâche introuvable." };
+  const task = await taskBelongsToWorkspace(supabase, taskId, workspace.id);
+  if (!task) return { error: "Tâche introuvable." };
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.comment", task.project_id);
+  if (!access.ok) return { error: access.error };
 
   const { error } = await supabase.from("client_project_task_comments").insert({
     task_id: taskId,
-    project_id: projectId,
+    // Dérivé de la tâche réelle, jamais du `projectId` du formulaire — même
+    // classe de bug que l'IDOR corrigé côté portail (postPortalComment).
+    project_id: task.project_id,
     parent_comment_id: parentCommentId,
     user_id: user.id,
     content,
@@ -1563,9 +1905,8 @@ export async function uploadTaskDocument(formData: FormData) {
   if (file.size > MAX_UPLOAD_BYTES) return { error: "Le fichier dépasse la taille maximale (25 Mo)." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, projectId, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.upload", projectId);
+  if (!access.ok) return { error: access.error };
 
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const path = `${workspace.id}/${projectId}/${taskId ?? "project"}/${Date.now()}-${safeName}`;
@@ -1630,7 +1971,10 @@ export async function linkExistingDocumentToTask(formData: FormData) {
   const projectId = String(formData.get("projectId") ?? "");
   if (!documentId || !taskId) return { error: "Sélection invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.upload", projectId);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase
     .from("client_project_documents")
     .update({ task_id: taskId })
@@ -1645,9 +1989,12 @@ export async function linkExistingDocumentToTask(formData: FormData) {
 export async function removeTaskDocumentLink(formData: FormData) {
   const documentId = String(formData.get("documentId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!documentId) return { error: "Document invalide." };
+  if (!documentId || !projectId) return { error: "Document invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "document.upload", projectId);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase
     .from("client_project_documents")
     .update({ task_id: null })
@@ -1664,10 +2011,9 @@ export async function removeTaskDocumentLink(formData: FormData) {
 // Réordonne les sections d'un projet (glisser-déposer sur les en-têtes de
 // section). Reçoit la liste complète des id dans le nouvel ordre.
 export async function reorderSections(projectId: string, orderedSectionIds: string[]) {
-  const { supabase, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, projectId, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.update", projectId);
+  if (!access.ok) return { error: access.error };
 
   await Promise.all(
     orderedSectionIds.map((id, index) =>
@@ -1691,10 +2037,9 @@ export async function reorderTasks(
   projectId: string,
   updates: { id: string; sectionId: string | null; position: number }[]
 ) {
-  const { supabase, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, projectId, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", projectId);
+  if (!access.ok) return { error: access.error };
 
   await Promise.all(
     updates.map(({ id, sectionId, position }) =>
@@ -1717,9 +2062,11 @@ export async function convertToSubtask(formData: FormData) {
   const taskId = String(formData.get("taskId") ?? "");
   const newParentId = String(formData.get("newParentId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!taskId || !newParentId) return { error: "Sélection invalide." };
+  if (!taskId || !newParentId || !projectId) return { error: "Sélection invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", projectId);
+  if (!access.ok) return { error: access.error };
   // Moteur de hiérarchie partagé avec projets-internes : vérification complète
   // des descendants (pas seulement les enfants directs), profondeur, cross-projet, cross-workspace.
   const result = await validateReparent(supabase, "client_project_tasks", {
@@ -1737,6 +2084,17 @@ export async function convertToSubtask(formData: FormData) {
     .eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.task.parent_changed",
+    module: "client_project",
+    entityType: "task",
+    entityId: taskId,
+    changes: [{ field: "parent_task_id", oldValue: null, newValue: newParentId }],
+    source: "web",
+  });
+
   revalidateAll(projectId);
   return { success: true };
 }
@@ -1748,14 +2106,16 @@ export async function promoteTaskOneLevel(formData: FormData) {
   const projectId = String(formData.get("projectId") ?? "");
   if (!taskId) return { error: "Tâche invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
   const { data: task } = await supabase
     .from("client_project_tasks")
-    .select("id, parent_task_id, depth")
+    .select("id, parent_task_id, depth, project_id")
     .eq("id", taskId)
     .eq("workspace_id", workspace.id)
     .maybeSingle();
   if (!task) return { error: "Tâche introuvable." };
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", task.project_id);
+  if (!access.ok) return { error: access.error };
   if (!task.parent_task_id) return { error: "Cette tâche est déjà de premier niveau." };
 
   const { data: currentParent } = await supabase
@@ -1793,6 +2153,8 @@ export async function addTaskParticipant(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const task = await taskBelongsToWorkspace(supabase, taskId, workspace.id);
   if (!task) return { error: "Tâche introuvable." };
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.participant.manage", task.project_id);
+  if (!access.ok) return { error: access.error };
   if (!(await isActiveWorkspaceMember(supabase, userId, workspace.id))) {
     return { error: "Ce membre n'appartient pas à ce workspace." };
   }
@@ -1830,9 +2192,12 @@ export async function removeTaskParticipant(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const taskId = String(formData.get("taskId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!id) return { error: "Participant invalide." };
+  if (!id || !projectId) return { error: "Participant invalide." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.participant.manage", projectId);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase.from("client_project_task_members").delete().eq("id", id).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
@@ -1853,9 +2218,12 @@ export async function updateTaskParticipantRole(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
   const role = String(formData.get("role") ?? "") as TaskMemberRole;
-  if (!id || !ALLOWED_MEMBER_ROLES.includes(role)) return { error: "Rôle invalide." };
+  if (!id || !projectId || !ALLOWED_MEMBER_ROLES.includes(role)) return { error: "Rôle invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.participant.manage", projectId);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase
     .from("client_project_task_members")
     .update({ role })
@@ -1880,9 +2248,8 @@ export async function createCustomField(formData: FormData) {
   if (!projectId || !name || !fieldType) return { error: "Nom et type sont requis." };
 
   const { supabase, user, workspace } = await requireActiveWorkspace();
-  if (!(await clientProjectBelongsToWorkspace(supabase, projectId, workspace.id))) {
-    return { error: "Projet introuvable." };
-  }
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.custom_field.manage", projectId);
+  if (!access.ok) return { error: access.error };
 
   const options = optionsRaw
     ? optionsRaw
@@ -1923,9 +2290,12 @@ export async function createCustomField(formData: FormData) {
 export async function archiveCustomField(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  if (!id) return { error: "Champ invalide." };
+  if (!id || !projectId) return { error: "Champ invalide." };
 
-  const { supabase, workspace } = await requireActiveWorkspace();
+  const { supabase, user, workspace } = await requireActiveWorkspace();
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "client_project.custom_field.manage", projectId);
+  if (!access.ok) return { error: access.error };
+
   const { error } = await supabase
     .from("client_project_custom_fields")
     .update({ is_active: false })
@@ -1947,6 +2317,8 @@ export async function setCustomFieldValue(formData: FormData) {
   const { supabase, user, workspace } = await requireActiveWorkspace();
   const task = await taskBelongsToWorkspace(supabase, taskId, workspace.id);
   if (!task) return { error: "Tâche introuvable." };
+  const access = await assertCanManageClientProject(supabase, workspace.id, user.id, workspace.role, "task.update", task.project_id);
+  if (!access.ok) return { error: access.error };
 
   const patch: Record<string, unknown> = {
     task_id: taskId,

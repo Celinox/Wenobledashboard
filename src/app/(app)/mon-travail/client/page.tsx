@@ -15,9 +15,10 @@ import { ClientWorkView } from "./_components/client-work-view";
 export default async function MonTravailClientPage() {
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
+  const canSeeAllConfidential = await canSeeAllConfidentialClientProjects(supabase, workspace.id, user.id);
   const [tasks, projects, profiles, mentionedComments, unblockedTasks, myMilestones] = await Promise.all([
     getMyClientTasksWithBreadcrumb(supabase, workspace.id, user.id),
-    getClientProjects(supabase, workspace.id, user.id, canSeeAllConfidentialClientProjects(workspace.role)),
+    getClientProjects(supabase, workspace.id, user.id, canSeeAllConfidential),
     getProfiles(supabase, workspace.id),
     getMyClientMentionedComments(supabase, workspace.id, user.id),
     getMyClientUnblockedTasks(supabase, workspace.id, user.id),

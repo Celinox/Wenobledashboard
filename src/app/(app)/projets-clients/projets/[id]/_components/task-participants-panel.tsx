@@ -64,7 +64,11 @@ export function TaskParticipantsPanel({
     fd.set("taskId", taskId);
     fd.set("projectId", projectId);
     startTransition(async () => {
-      await removeTaskParticipant(fd);
+      const result = await removeTaskParticipant(fd);
+      if (result?.error) {
+        toast.error(result.error);
+        return;
+      }
       onChanged();
     });
   }

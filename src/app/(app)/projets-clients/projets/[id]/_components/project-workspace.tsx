@@ -13,6 +13,7 @@ import type {
   ClientProjectProgress,
   ClientProjectSection,
   ClientProjectTask,
+  ClientProjectTaskCustomValue,
   ClientProjectTaskMember,
 } from "@/lib/client-projects/types";
 import { OverviewTab } from "./overview-tab";
@@ -23,6 +24,7 @@ import { TaskDetailSheet } from "./task-detail-sheet";
 import { ClientPortalTab } from "./client-portal-tab";
 import type { Approval, PortalConfig, PortalMember, TimelineEvent } from "@/lib/portal/types";
 import type { ShareableDocument, ShareableMilestone, ShareableTask } from "@/lib/portal/queries";
+import type { SupportTicket } from "@/lib/tickets/types";
 
 export function ProjectWorkspace({
   project,
@@ -35,6 +37,8 @@ export function ProjectWorkspace({
   activity,
   taskMembers,
   customFields,
+  customValues,
+  tickets,
   profiles,
   currentUserId,
   canViewPortalTab,
@@ -56,6 +60,8 @@ export function ProjectWorkspace({
   activity: ClientProjectActivityEntry[];
   taskMembers: ClientProjectTaskMember[];
   customFields: ClientProjectCustomField[];
+  customValues: ClientProjectTaskCustomValue[];
+  tickets: SupportTicket[];
   profiles: ProfileRow[];
   currentUserId: string;
   canViewPortalTab: boolean;
@@ -97,6 +103,7 @@ export function ProjectWorkspace({
             documents={documents}
             blockers={blockers}
             activity={activity}
+            tickets={tickets}
             onOpenTask={setOpenTaskId}
             onOpenSection={openSection}
           />
@@ -117,6 +124,8 @@ export function ProjectWorkspace({
             tasks={tasks}
             blockers={blockers}
             taskMembers={taskMembers}
+            customFields={customFields}
+            customValues={customValues}
             profiles={profiles}
             openTaskId={openTaskId}
             onOpenTask={setOpenTaskId}

@@ -6,6 +6,7 @@ import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { requirePermission } from "@/lib/permissions/service";
 import { logActivity } from "@/lib/crm/activity";
 import { isMissingTableError } from "@/lib/supabase/errors";
+import { logAudit } from "@/lib/audit/service";
 import type { LossReason } from "@/lib/crm/types";
 
 type StageRow = {
@@ -78,7 +79,7 @@ export async function moveDealStage(params: {
   const { data: deal, error: dealError } = await supabase
     .from("deals")
     .select(
-      "id, stage_id, status, probability, source, pipeline_stages!deals_stage_id_fkey(pipeline_id, name, default_probability)"
+      "id, name, stage_id, status, probability, source, pipeline_stages!deals_stage_id_fkey(pipeline_id, name, default_probability)"
     )
     .eq("id", dealId)
     .eq("workspace_id", workspace.id)
@@ -222,6 +223,20 @@ export async function moveDealStage(params: {
     actorId: user.id,
     type: isWon ? "deal_won" : isLost ? "deal_lost" : "stage_changed",
     payload: { from: fromStageName, to: toStage.name },
+  });
+
+  // Mutation métier déjà confirmée réussie ci-dessus (updateError vérifié) —
+  // jamais l'inverse (§40 du brief Audit Log).
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: isWon ? "crm.deal.won" : isLost ? "crm.deal.lost" : "crm.deal.stage_changed",
+    module: "crm",
+    entityType: "deal",
+    entityId: dealId,
+    entityLabel: (deal as { name?: string }).name ?? dealId,
+    changes: [{ field: "stage", oldValue: fromStageName, newValue: toStage.name }],
+    source: "web",
   });
 
   if (sourceChanged) {

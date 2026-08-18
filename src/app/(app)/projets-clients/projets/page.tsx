@@ -10,8 +10,9 @@ import { ClientProjectsTable } from "../_components/projects-table";
 export default async function ClientProjectsListPage() {
   const { supabase, user, workspace } = await requireActiveWorkspace();
 
+  const canSeeAllConfidential = await canSeeAllConfidentialClientProjects(supabase, workspace.id, user.id);
   const [projects, profiles, prospects] = await Promise.all([
-    getClientProjects(supabase, workspace.id, user.id, canSeeAllConfidentialClientProjects(workspace.role)),
+    getClientProjects(supabase, workspace.id, user.id, canSeeAllConfidential),
     getProfiles(supabase, workspace.id),
     getProspects(supabase, workspace.id),
   ]);

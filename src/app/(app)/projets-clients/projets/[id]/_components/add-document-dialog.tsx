@@ -16,17 +16,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { addProjectDocument } from "@/lib/client-projects/actions";
+import { addProjectDocument, uploadTaskDocument } from "@/lib/client-projects/actions";
 import { DOCUMENT_TYPE_LABELS, type DocumentType } from "@/lib/client-projects/types";
+import { cn } from "@/lib/utils";
 
+// Réutilise le même mécanisme d'upload sécurisé que les documents de tâche
+// (whitelist MIME, taille max, nom assaini, bucket privé) plutôt que d'en
+// réinventer un — le lien externe reste une alternative, pas la seule option.
 export function AddDocumentDialog({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"upload" | "link">("upload");
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
   function handleSubmit(formData: FormData) {
     startTransition(async () => {
-      const result = await addProjectDocument(formData);
+      const result = mode === "upload" ? await uploadTaskDocument(formData) : await addProjectDocument(formData);
       if (result?.error) {
         toast.error(result.error);
         return;
@@ -51,6 +56,24 @@ export function AddDocumentDialog({ projectId }: { projectId: string }) {
         <DialogHeader>
           <DialogTitle>Ajouter un document</DialogTitle>
         </DialogHeader>
+
+        <div className="flex gap-1 rounded-lg border border-border p-1 text-sm">
+          <button
+            type="button"
+            onClick={() => setMode("upload")}
+            className={cn("flex-1 rounded-md px-2 py-1.5", mode === "upload" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+          >
+            Téléverser un fichier
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("link")}
+            className={cn("flex-1 rounded-md px-2 py-1.5", mode === "link" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+          >
+            Lien externe
+          </button>
+        </div>
+
         <form action={handleSubmit} className="space-y-4">
           <input type="hidden" name="projectId" value={projectId} />
 
@@ -77,11 +100,18 @@ export function AddDocumentDialog({ projectId }: { projectId: string }) {
             </Select>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="doc-url">Lien</Label>
-            <Input id="doc-url" name="externalUrl" type="url" placeholder="https://..." required />
-            <p className="text-xs text-muted-foreground">Le dépôt direct de fichier arrivera dans une prochaine version.</p>
-          </div>
+          {mode === "upload" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="doc-file">Fichier</Label>
+              <Input id="doc-file" name="file" type="file" required />
+              <p className="text-xs text-muted-foreground">25 Mo maximum. Types courants (images, PDF, Office, CSV, ZIP).</p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label htmlFor="doc-url">Lien</Label>
+              <Input id="doc-url" name="externalUrl" type="url" placeholder="https://..." required />
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="doc-description">Description (facultatif)</Label>

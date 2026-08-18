@@ -57,6 +57,7 @@ import {
 } from "@/lib/client-projects/actions";
 import { CreateClientTaskDialog } from "./create-task-dialog";
 import { useTaskListDisplay } from "./task-list-display-context";
+import { useTaskCustomFieldsList } from "./task-custom-fields-list-context";
 
 function initials(name: string) {
   return name.split(" ").filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("");
@@ -94,6 +95,7 @@ export function TaskNode({
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
   const { density, columns } = useTaskListDisplay();
+  const visibleCustomFieldValues = useTaskCustomFieldsList(task.id);
 
   const children = childrenByParent.get(task.id) ?? [];
   const done = children.filter((c) => c.status === "done").length;
@@ -278,6 +280,11 @@ export function TaskNode({
           <div className="flex flex-wrap items-center gap-1.5">
             <ClientTaskStatusBadge status={task.status} />
             <TaskAlerts status={task.status} dueDate={task.due_date} hasCriticalBlocker={blockers.some((b) => b.severity === "critical")} />
+            {visibleCustomFieldValues.map(({ field, display }) => (
+              <span key={field.id} className="rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-xs text-muted-foreground">
+                {field.name} : {display}
+              </span>
+            ))}
           </div>
           {isBlocked && <BlockerIndicator cause={blockers[0]?.title} />}
           {task.dependency_blocked && <DependencyBlockedIndicator />}

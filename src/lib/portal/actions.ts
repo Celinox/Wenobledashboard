@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveWorkspace } from "@/lib/workspace/session";
 import { requirePermission } from "@/lib/permissions/service";
+import { logAudit } from "@/lib/audit/service";
 import type { PortalMemberRole, PortalStatus, PortalTone } from "./types";
 import {
   getPortalDocuments,
@@ -172,6 +173,15 @@ export async function setTaskClientVisibility(formData: FormData) {
   if (clientVisibility === "client") {
     await logProjectActivity(supabase, workspace.id, projectId, "task", taskId, "task_shared_with_client", user.id);
   }
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: clientVisibility === "client" ? "client_project.task.published" : "client_project.task.unpublished",
+    module: "client_project",
+    entityType: "task",
+    entityId: taskId,
+    source: "web",
+  });
   revalidatePortal(projectId);
   return { success: true };
 }
@@ -194,6 +204,15 @@ export async function setMilestoneClientVisibility(formData: FormData) {
   const { error } = await supabase.from("client_project_milestones").update(values).eq("id", milestoneId).eq("project_id", projectId).eq("workspace_id", workspace.id);
   if (error) return { error: error.message };
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: clientVisibility === "client" ? "client_project.milestone.published" : "client_project.milestone.unpublished",
+    module: "client_project",
+    entityType: "milestone",
+    entityId: milestoneId,
+    source: "web",
+  });
   revalidatePortal(projectId);
   return { success: true };
 }
@@ -217,6 +236,15 @@ export async function setDocumentClientVisibility(formData: FormData) {
   if (clientVisibility === "client") {
     await logProjectActivity(supabase, workspace.id, projectId, "document", documentId, "document_shared_with_client", user.id);
   }
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: clientVisibility === "client" ? "client_project.document.published" : "client_project.document.unpublished",
+    module: "client_project",
+    entityType: "document",
+    entityId: documentId,
+    source: "web",
+  });
   revalidatePortal(projectId);
   return { success: true };
 }
@@ -297,18 +325,32 @@ export async function createApprovalRequest(formData: FormData) {
   if (denied) return { error: denied };
   if (!(await assertProjectInWorkspace(supabase, projectId, workspace.id))) return { error: "Projet introuvable." };
 
-  const { error } = await supabase.from("client_project_approvals").insert({
-    workspace_id: workspace.id,
-    project_id: projectId,
-    entity_type: entityType,
-    title,
-    description: String(formData.get("description") ?? "").trim() || null,
-    requested_by_user_id: user.id,
-    due_date: String(formData.get("dueDate") ?? "") || null,
-    status: "sent",
-  });
+  const { data: approval, error } = await supabase
+    .from("client_project_approvals")
+    .insert({
+      workspace_id: workspace.id,
+      project_id: projectId,
+      entity_type: entityType,
+      title,
+      description: String(formData.get("description") ?? "").trim() || null,
+      requested_by_user_id: user.id,
+      due_date: String(formData.get("dueDate") ?? "") || null,
+      status: "sent",
+    })
+    .select("id")
+    .single();
   if (error) return { error: error.message };
 
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.approval.requested",
+    module: "client_project",
+    entityType: "approval",
+    entityId: approval.id,
+    entityLabel: title,
+    source: "web",
+  });
   revalidatePortal(projectId);
   return { success: true };
 }
@@ -373,6 +415,16 @@ export async function invitePortalContact(formData: FormData) {
   }
 
   await logProjectActivity(supabase, workspace.id, projectId, "project", projectId, "portal_contact_invited", user.id);
+  await logAudit(supabase, {
+    workspaceId: workspace.id,
+    actor: { type: "user", userId: user.id },
+    action: "client_project.portal.contact_invited",
+    module: "client_project",
+    entityType: "project",
+    entityId: projectId,
+    metadata: { invitedEmail: email, role },
+    source: "web",
+  });
   revalidatePortal(projectId);
   return { success: true };
 }
